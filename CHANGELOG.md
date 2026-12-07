@@ -10,17 +10,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - The testset "RECENTRING is a correctness requirement, not a refinement" no longer asserts
-  that the uncentred diffusion tensor degrades monotonically. Below a spread of `1e-9` the lost
-  term `Σ₂₂` of `M₂ − m₀ β̄⊗β̄` is far below one ulp of `M₂`, and summation order decides
-  whether it comes out as rounding residue or as exactly zero. The second outcome leaves a
-  relative error of 0.2108 at the two tightest spreads, and the assertions `issorted(er)`,
-  `er[end] / er[1] > 1e6` and `er[end] > 1e3` then failed on some CI runners with the same
-  package versions. The testset now asserts what both outcomes share: the error grows
-  between the two loosest spreads, and at the two tightest it is above 0.1, which is no
+  that the uncentred diffusion tensor degrades monotonically. At a spread of `1e-9` and below,
+  the lost term `Σ₂₂` of `M₂ − m₀ β̄⊗β̄` is far below one ulp of `M₂`, and summation order
+  decides whether it comes out as rounding residue or as exactly zero. The second outcome
+  leaves a relative error of 0.2108 at the two tightest spreads, and the assertions
+  `issorted(er)`, `er[end] / er[1] > 1e6` and `er[end] > 1e3` then failed on some CI runners
+  with the same package versions. The testset now asserts what both outcomes share: the error
+  grows between the two loosest spreads, and at the two tightest it is above 0.1, which is no
   correct digit. No source code changes.
+
+### Added
+
 - `scripts/verify_recentring_orders.jl` measures both outcomes over 200 summation orders of
-  `dot`. At a spread of `1e-11`, 34 orders give `Σ₂₂ = 0` under `--check-bounds=auto` and 1
-  under `--check-bounds=yes`; the assertions of the testset hold in all of them.
+  `dot`. At a spread of `1e-11`, on Julia 1.13.4 on aarch64 macOS, 34 orders give `Σ₂₂ = 0`
+  under `--check-bounds=auto` and 1 under `--check-bounds=yes`; the assertions of the testset
+  hold in all of them. The counts depend on the CPU, because OpenBLAS chooses the order of
+  `dot` per CPU.
 
 ## [0.4.1] — 2026-11-25
 
