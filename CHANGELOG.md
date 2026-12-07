@@ -41,7 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   probably too large, but the message no longer names a pivot: GeometricSolvers reports the
   singular factor as the status `SINGULAR`, which carries none.
 - The fields of `Integrator` change: `state`, `fallback` and `fallbackstate` are gone, `solver` is
-  a GeometricSolvers `NonlinearSolver`, and the type has two type parameters fewer.
+  a GeometricSolvers `NonlinearSolver`, `record` holds the record that `laststep` returns, and the
+  type has two type parameters fewer.
 
 ### Added
 

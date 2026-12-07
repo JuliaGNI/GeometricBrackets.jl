@@ -347,7 +347,7 @@ struct Integrator{T, FT <: AbstractFlow{T}, MT <: IntegratorMethod, ST, RT}
     Δt::T
     solver::ST                  # a GeometricSolvers NonlinearSolver; nothing if explicit
     record::RT                  # a Ref to the record of the last step; nothing if explicit
-    cache::Vector{Vector{T}}    # uⁿ, and the iterate of the solve
+    cache::Vector{Vector{T}}    # uⁿ, and the iterate of the solve; unused if explicit
     targets::Vector{T}          # level-set values held by a ProjectionMethod
     formulation::Symbol         # :dense (the state alone) or :mixed (state + auxiliary)
 end
