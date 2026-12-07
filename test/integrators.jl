@@ -1,4 +1,8 @@
 using GeometricBrackets
+using GeometricSolvers: Backtracking, Fallback, LINESEARCH_FAILED, LUFactorization,
+                        MAXITERS,
+                        NONFINITE, Newton, QRFactorization, SINGULAR, STALLED, Static,
+                        SUCCESS, SolverStatus, UMFPACKFactorization
 using LinearAlgebra
 using SimpleSplines: UniformMesh
 using Random
@@ -157,30 +161,28 @@ Random.seed!(0x5c1e9a3b)
         @test absolute_drift(t3, :C0) < 1e-12
     end
 
-    @testset "$(rpad("LapackLU and LU agree, so the substitution is a performance one",76))" begin
-        # Both solvers come from SimpleSolvers; LapackLU replaces only the factorisation
-        # inside its Newton loop, so the two must produce the same step -- it is a
-        # performance substitution, not a different method.
-        import SimpleSolvers
+    @testset "$(rpad("LU and QR agree, so the linear method is a performance choice",76))" begin
+        # Both are linear methods of one GeometricSolvers Newton; the linear method replaces
+        # only the factorisation inside its Newton loop, so the two must produce the same
+        # step -- it is a performance substitution, not a different method.
+        lu_newton = Newton(; linsolve = LUFactorization())
+        qr_newton = Newton(; linsolve = QRFactorization())
         for meth in (ImplicitMidpoint(), AverageVectorField(), Gonzalez())
             a = copy(u0)
             b = copy(u0)
-            integrate_step!(a, Integrator(sys.flow1, meth, 1e-3;
-                linear_solver_method = LapackLU()))
-            integrate_step!(b, Integrator(sys.flow1, meth, 1e-3;
-                linear_solver_method = SimpleSolvers.LU()))
+            integrate_step!(a, Integrator(sys.flow1, meth, 1e-3; solver = lu_newton))
+            integrate_step!(b, Integrator(sys.flow1, meth, 1e-3; solver = qr_newton))
             @test a ≈ b atol = 1e-11
+            @test a != u0
         end
         # and over a run
         ta = integrate(sys,
-            Integrator(sys.flow1, ImplicitMidpoint(), 1e-3;
-                linear_solver_method = LapackLU()),
+            Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; solver = lu_newton),
             u0,
             100;
             stride = 10)
         tb = integrate(sys,
-            Integrator(sys.flow1, ImplicitMidpoint(), 1e-3;
-                linear_solver_method = SimpleSolvers.LU()),
+            Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; solver = qr_newton),
             u0,
             100;
             stride = 10)
@@ -192,7 +194,7 @@ Random.seed!(0x5c1e9a3b)
         # The mixed formulation solves 2N equations in (y, v) instead of N in y, and never
         # forms Minv*K*Minv. Its residual is the dense one premultiplied by the mass matrix,
         # so it describes the *same* step: the two must agree to solver tolerance, and the
-        # substitution is a performance one exactly as LapackLU-for-LU was.
+        # substitution is a performance one exactly as QR-for-LU is.
         for flow in (sys.flow2,)          # AffineBracket only; see `kernel_operator`
             a = copy(u0)
             b = copy(u0)
@@ -226,12 +228,14 @@ Random.seed!(0x5c1e9a3b)
     end
 
     @testset "$(rpad("the mixed formulation keeps its Jacobian sparse",76))" begin
-        import SimpleSolvers
         import SparseArrays
+        # The Jacobian buffer and the factor are fields of the state of the first `Newton` of
+        # the default `Fallback`; GeometricSolvers has no accessor for either.
+        newton_state(integ) = integ.solver.state.states[1]
         integ = Integrator(sys.flow2, ImplicitMidpoint(), 1e-3; û₀ = u0,
             formulation = :mixed)
         N = nbasis(s)
-        J = SimpleSolvers.jacobianmatrix(SimpleSolvers.cache(integ.solver))
+        J = newton_state(integ).J
         @test J isa SparseArrays.SparseMatrixCSC
         @test size(J) == (2N, 2N)
         # the pattern is fixed for the whole run, which is what lets the solver reuse one
@@ -240,8 +244,9 @@ Random.seed!(0x5c1e9a3b)
         u = copy(u0)
         for _ in 1:5
             integrate_step!(u, integ)
-            @test SparseArrays.nnz(J) == nz
+            @test SparseArrays.nnz(newton_state(integ).J) == nz
         end
+        @test u != u0
         # and it is genuinely sparse: the stored count grows like N, not N². At the N = 20 of
         # this testset a banded 2N × 2N matrix is still a third full, so the meaningful
         # assertion is the scaling rather than a fraction at one size.
@@ -249,19 +254,17 @@ Random.seed!(0x5c1e9a3b)
         sys2 = KdVSystem(s2)
         integ2 = Integrator(sys2.flow2, ImplicitMidpoint(), 1e-3;
             û₀ = project(s2, cosine(2π)), formulation = :mixed)
-        nz2 = SparseArrays.nnz(SimpleSolvers.jacobianmatrix(SimpleSolvers.cache(integ2.solver)))
+        nz2 = SparseArrays.nnz(newton_state(integ2).J)
         @test nz2 / nz ≈ 4 rtol = 0.05        # O(N), not O(N²) -- which would be 16
-        # SparspakLU, not the UmfpackLU SimpleSolvers would pick for a sparse Float64
-        # Jacobian: UMFPACK mis-handles this block structure from N = 768 up. See the
-        # comment in the Integrator constructor.
-        @test SimpleSolvers.method(SimpleSolvers.linearsolver(integ.solver)) isa
-              SimpleSolvers.SparspakLU
-        # and an explicit method still wins over that choice
+        # Sparspak's LU, not UMFPACK: UMFPACK mis-handles this block structure from N = 768
+        # up. See the comment in the Integrator constructor.
+        @test nameof(typeof(newton_state(integ).fac)) === :SparspakLU
+        @test nameof(typeof(integ.solver.state.states[2].fac)) === :SparspakLU
+        # and a caller's linear method still wins over that choice
         integ_u = Integrator(sys.flow2, ImplicitMidpoint(), 1e-3; û₀ = u0,
             formulation = :mixed,
-            linear_solver_method = SimpleSolvers.UmfpackLU())
-        @test SimpleSolvers.method(SimpleSolvers.linearsolver(integ_u.solver)) isa
-              SimpleSolvers.UmfpackLU
+            solver = Newton(; linsolve = UMFPACKFactorization()))
+        @test nameof(typeof(integ_u.solver.state.fac)) === :UMFPACKLU
     end
 
     @testset "$(rpad("the mixed formulation refuses what it cannot do",76))" begin
@@ -279,18 +282,15 @@ Random.seed!(0x5c1e9a3b)
             formulation = :nonsense)
     end
 
-    @testset "$(rpad("an unconverged step is redone with a line search",76))" begin
-        # The fast path takes a full Newton step. Where that fails -- implicit midpoint on
-        # the second flow does, on about 1 % of the steps of the large-amplitude Miura
-        # initial condition -- the step is redone from uⁿ with a line search rather than
-        # accepted as it stands.
+    @testset "$(rpad("the large-amplitude Miura run agrees with a line search",76))" begin
+        # The fast path takes a full Newton step. Where that fails, the default `Fallback`
+        # redoes the step from uⁿ with a line search rather than accepting it as it stands.
+        # The large-amplitude Miura initial condition is the hardest start of the suite.
         sm = SplineSpace(64, 3; L = 2π)
         sysm = KdVSystem(sm)
         w0 = miura_map(sm, project(sm, miura_initial_v(2π)))
 
         integ = Integrator(sysm.flow2, ImplicitMidpoint(), 1e-3)
-        @test integ.fallback !== integ.solver
-        @test integ.fallbackstate !== integ.state
 
         # 400 steps run without a single warning reaching the user
         w = copy(w0)
@@ -298,10 +298,11 @@ Random.seed!(0x5c1e9a3b)
             integrate_step!(w, integ)
         end
         @test all(isfinite, w)
+        @test w != w0
 
         # and the trajectory matches the one a line search would have produced throughout
         back = Integrator(sysm.flow2, ImplicitMidpoint(), 1e-3;
-            linesearch = SimpleSolvers.Backtracking(Float64))
+            solver = Newton(; globalization = Backtracking()))
         wb = copy(w0)
         for _ in 1:400
             integrate_step!(wb, back)
@@ -317,5 +318,133 @@ Random.seed!(0x5c1e9a3b)
             integrate_step!(û, integ)
         end
         @test integ.solver === solver
+    end
+
+    # the keywords that `Integrator` no longer takes
+    removed = (:refactorize, :linesearch, :fallback_linesearch, :linear_solver_method,
+        :verbosity)
+
+    @testset "$(rpad("the default solver, and a solver of the caller",76))" begin
+        for formulation in (:dense, :mixed)
+            integ = Integrator(sys.flow2, ImplicitMidpoint(), 1e-3; û₀ = u0, formulation)
+            m = integ.solver.method
+            @test m isa Fallback
+            @test length(m.members) == 2
+            for member in m.members
+                @test member isa Newton
+                @test member.linsolve === LUFactorization()
+                @test member.reuse === nothing    # a fresh factor at every iteration
+            end
+            @test m.members[1].globalization isa Static
+            @test m.members[2].globalization isa Backtracking
+        end
+
+        # a caller's method is the one that solves, a `Newton` alone or a `Fallback`
+        for m in (Newton(; linsolve = QRFactorization()),
+            Fallback(Newton(; globalization = Backtracking())))
+            integ = Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; solver = m)
+            @test integ.solver.method === m
+            û = copy(u0)
+            integrate_step!(û, integ)
+            @test û != u0
+            r = û .- u0 .- 1e-3 .* vectorfield(sys.flow1, (u0 .+ û) ./ 2)
+            @test maximum(abs, r) < 1e-11
+            @test GeometricBrackets.laststep(integ).status.code == SUCCESS
+            @test GeometricBrackets.laststep(integ).member == 1
+        end
+
+        # a solver that is no `NonlinearMethod`, and each removed keyword, is an error
+        @test_throws r"^TypeError: in keyword argument solver, expected GeometricSolvers\.NonlinearMethod" Integrator(
+            sys.flow1, ImplicitMidpoint(), 1e-3; solver = :newton)
+        for name in removed
+            @test_throws Regex("^MethodError: no method matching GeometricSolvers\\.Options\\(.*\\b$(name)::Int64\\)") Integrator(
+                sys.flow1, ImplicitMidpoint(), 1e-3; (name => 5,)...)
+        end
+    end
+
+    @testset "$(rpad("an unconverged step warns, and laststep records it",76))" begin
+        # This step takes two Newton iterations with the default options, so a cap of one
+        # iteration leaves both members of the default unconverged.
+        integ = Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; max_iterations = 1)
+        @test GeometricBrackets.laststep(integ) === nothing
+        û = copy(u0)
+        @test_logs (:warn, r"the nonlinear solver did not converge") integrate_step!(û, integ)
+        rec = GeometricBrackets.laststep(integ)
+        @test rec.member == 2
+        @test rec.status.code != SUCCESS
+        @test all(isfinite, û)
+        @test û != u0
+
+        # with the default options the same step converges on the first member
+        ok = Integrator(sys.flow1, ImplicitMidpoint(), 1e-3)
+        v = copy(u0)
+        @test_logs integrate_step!(v, ok)
+        @test GeometricBrackets.laststep(ok).member == 1
+        @test GeometricBrackets.laststep(ok).status.code == SUCCESS
+
+        # each step starts from uⁿ, not from the iterate of the step before: the same step
+        # taken again takes the same iterations, although the last iterate is its root
+        n₁ = GeometricBrackets.laststep(ok).status.iterations
+        v₂ = copy(u0)
+        integrate_step!(v₂, ok)
+        @test GeometricBrackets.laststep(ok).status.iterations == n₁ > 1
+        @test v₂ ≈ v atol = 1e-14
+
+        # an explicit method solves nothing, so it has no record
+        @test_throws r"^ArgumentError: laststep: the explicit method" GeometricBrackets.laststep(
+            Integrator(sys.flow1, ExplicitEuler(), 1e-3))
+    end
+
+    @testset "$(rpad("a singular Newton matrix ends the step with an explanation",76))" begin
+        status(code) = SolverStatus{Float64}(code, Int32(0), NaN, NaN, Int32(0), false)
+        err = try
+            GeometricBrackets._step_outcome(status(SINGULAR))
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test occursin("singular", err.msg)
+        @test occursin("step size", err.msg)
+        @test (@test_logs GeometricBrackets._step_outcome(status(SUCCESS))) === nothing
+        # every other code warns
+        for code in (MAXITERS, STALLED, NONFINITE, LINESEARCH_FAILED)
+            @test_logs (:warn, r"did not converge") GeometricBrackets._step_outcome(
+                status(code))
+        end
+    end
+
+    @testset "$(rpad("the options reach the solve",76))" begin
+        # the same step as above: two iterations with the default options, one allowed here
+        integ = Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; max_iterations = 1)
+        @test integ.solver.options.max_iterations == 1
+        @test integ.solver.options.min_iterations == 1
+        û = copy(u0)
+        @test_logs (:warn,) integrate_step!(û, integ)
+        @test GeometricBrackets.laststep(integ).status.code != SUCCESS
+
+        ok = Integrator(sys.flow1, ImplicitMidpoint(), 1e-3)
+        @test ok.solver.options.max_iterations == 40
+        @test ok.solver.options.f_abstol == default_f_abstol(Float64, nbasis(s))
+        @test ok.solver.options.f_reltol == 0
+        v = copy(u0)
+        integrate_step!(v, ok)
+        @test GeometricBrackets.laststep(ok).status.code == SUCCESS
+        # the residual test is `f_abstol` alone: the step ends below it
+        @test GeometricBrackets.laststep(ok).status.fnorm <= ok.solver.options.f_abstol
+
+        # another keyword of `Options` reaches it too, and one it does not take is its error
+        @test Integrator(sys.flow1, ImplicitMidpoint(), 1e-3;
+            f_reltol = 1e-3).solver.options.f_reltol == 1e-3
+        @test_throws r"^MethodError: no method matching GeometricSolvers\.Options\(.*\bverbosity::Int64\)" Integrator(
+            sys.flow1, ImplicitMidpoint(), 1e-3; verbosity = 0)
+        # and `Options` refuses the values it cannot take
+        for (kw, pattern) in (
+            ((f_abstol = -1.0,), r"^ArgumentError: f_abstol must be non-negative"),
+            ((f_abstol = NaN,), r"^ArgumentError: f_abstol must be non-negative"),
+            ((min_iterations = 3, max_iterations = 2),
+            r"^ArgumentError: max_iterations = 2 is below min_iterations = 3"))
+            @test_throws pattern Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; kw...)
+        end
     end
 end

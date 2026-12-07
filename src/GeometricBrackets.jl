@@ -4,7 +4,6 @@ using CompactBasisFunctions
 using LinearAlgebra
 using QuadratureRules
 using Random
-using SimpleSolvers
 using SimpleSplines
 using SparseArrays
 
@@ -13,8 +12,14 @@ using SparseArrays
 # Imported by name, never as `import MultiIndexArrays`, so that a qualified call cannot creep in.
 using MultiIndexArrays: GridTensor, MultiIndexAxis, MultiIndexLazyArray, stencil_indices
 
-# Loaded for its SimpleSolvers extension: `SparspakLU` is the linear solver the mixed
-# formulation uses. See `Integrator`'s `formulation` keyword.
+# The nonlinear solver of the implicit methods. Imported by name: GeometricSolvers exports
+# generic names, such as `Options` and `solve!`, that would otherwise enter this namespace.
+using GeometricSolvers: GeometricSolvers, Backtracking, Fallback, LUFactorization, Newton,
+                        NonlinearMethod, NonlinearProblem, Options, SINGULAR, SUCCESS,
+                        SolverStatus, Static
+
+# Loaded for GeometricSolvers' Sparspak extension, which provides the sparse LU of the mixed
+# formulation. See `Integrator`'s `formulation` keyword.
 import Sparspak
 
 # extended rather than defined here, so that the packages of the ecosystem share one
@@ -27,12 +32,6 @@ import SimpleSplines: basis, basis_integrals, basis_values, degree, derivative_m
                       ncells, nodes, order, quadrature_nodes, quadrature_weights,
                       stiffness_matrix, weighted_matrix,
                       pole, pole_triangle, pseudo_cartesian
-
-# Re-exported rather than defined: the LAPACK-backed factorisation lives in SimpleSolvers
-# as of 0.12.2, but it is this package's default `linear_solver_method`, so it has to be
-# nameable without qualification by anyone who has only done `using GeometricBrackets`.
-using SimpleSolvers: LapackLU
-export LapackLU
 
 export DiscreteSpace, SplineSpace, LagrangeSpace
 export space
@@ -135,6 +134,7 @@ export IntegratorMethod, ExplicitEuler, RungeKutta4, ImplicitMidpoint,
        AverageVectorField, DiscreteGradient, Gonzalez, GonzalezMass,
        ProjectionMethod
 export Integrator, integrate_step!, tangent_map, default_f_abstol
+public laststep
 
 include("integrators.jl")
 include("mixed.jl")

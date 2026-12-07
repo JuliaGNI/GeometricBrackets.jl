@@ -73,12 +73,12 @@ equation. A quantity that is to increase along the flow is passed as its own neg
 
 [`RungeKutta4`](@ref) covers the explicit cases and [`ImplicitMidpoint`](@ref) — which for
 this field is Crank-Nicolson — the implicit ones, both through the ordinary
-[`Integrator`](@ref) and its `SimpleSolvers.NewtonSolver`. Nothing about the nonlinear solve
+[`Integrator`](@ref) and its GeometricSolvers `Newton`. Nothing about the nonlinear solve
 is special here.
 
 !!! warning "Newton must be iterated to a residual tolerance"
-    Not to a fixed iteration count. The solver reuses a lagged Jacobian
-    (`refactorize`), so its convergence is only linear, and a count chosen from how a full
+    Not to a fixed iteration count. A solver that reuses a lagged Jacobian
+    (`Newton(; reuse = 5)`) converges only linearly, and a count chosen from how a full
     Newton behaves stops short by orders of magnitude. What is then lost is exactly the
     property the flow exists for: ``H`` is conserved because the *converged* midpoint
     increment lies in the range of ``\mathbb{G}(\bar{u})``, and an unconverged one does not.
