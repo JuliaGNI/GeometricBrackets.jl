@@ -254,11 +254,16 @@ end
         # ε ≤ 1e-9 the true `Σ₂₂ ~ ε²` is far below one ulp of `M₂ ≈ 9 m₀`, so `M₂` and
         # `m₀ β̄₂²` either round to different floats -- `Σ₂₂` is then rounding residue and
         # `er` grows without bound -- or to the same one, and `Σ₂₂ = 0` loses the whole term:
-        # `er` is then 0.2108, the relative size of `Σ₂₂` in `𝔻ₛ`. Both are a total loss, and
-        # 0.2108 is the least error either can give. Of the 200 summation orders of
-        # `scripts/verify_recentring_orders.jl`, the second outcome takes 34 at ε = 1e-11 under
-        # `--check-bounds=auto` and 1 under `--check-bounds=yes` on Julia 1.13.4 on aarch64
-        # macOS, and some CI runners give it with the same package versions.
+        # `er` is then 0.2108, the relative size of `Σ₂₂` in `𝔻ₛ`. Both are a total loss.
+        # `scripts/verify_recentring_orders.jl` counts the second outcome over summation
+        # orders, and some CI runners give it with the same package versions.
+        #
+        # The asserted bounds rest on a floor that holds in every order. `M₂` and `m₀ β̄₂²`
+        # both lie in [8, 16), so the computed `Σ₂₂` is a whole multiple of `u = eps(M₂)`.
+        # At ε ≤ 1e-9 the true `Σ₂₂` is below 0.003 u, so 0 is the nearest multiple, and
+        # 0.2108 is the least error either outcome gives. At ε = 1e-7 the true `Σ₂₂` is
+        # 24.08 u, so `er[2] ≥ 7.2e-4`, while `er[1]` stays below 1e-5 in the orders of the
+        # script. Both floors are properties of this φ.
         @test er[1] > 1e3 * ec[1]
         @test er[2] > 10 * er[1]
         @test minimum(er[3:end]) > 0.1
@@ -268,10 +273,10 @@ end
         # on any one φ whether it lands below zero or just above is decided by summation
         # order, and the decision changes with bounds checking: a majority of seeded draws
         # lose semi-definiteness under `--check-bounds=auto` and none at all under
-        # `--check-bounds=yes`, which is what `Pkg.test()` runs. It is a statement about a
-        # distribution, and it is measured where one can be: `verify_metric_collapse.jl`
-        # sweeps it over draws, 45/200 at spread 1e-7 rising to 180/200 at 1e-10, against
-        # 0/1800 for the centred form.
+        # `--check-bounds=yes`, which `Pkg.test()` forces on Julia 1.12 and earlier. It is
+        # a statement about a distribution, and it is measured where one can be:
+        # `verify_metric_collapse.jl` sweeps it over draws, 45/200 at spread 1e-7 rising to
+        # 180/200 at 1e-10, against 0/1800 for the centred form.
 
         # and the loss is a property of the conditioning, not of the algebra: at a spread
         # where the amplification is mild both forms agree
