@@ -29,9 +29,9 @@
 #      extrapolated, because the plan assumed the order held for all of them.
 #   4. Time discretisation: implicit midpoint holds H to round-off, RK4 to its own order, and
 #      -- the claim this script exists for -- a Newton iteration stopped on a slack residual
-#      tolerance loses the conservation law by orders.  With a lagged Jacobian, convergence is
-#      linear, so "stop when the residual is below tau" with tau too large is exactly "stop
-#      after a fixed number of iterations", and both cost the same thing.
+#      tolerance loses the conservation law by orders.  The default solver factorises the
+#      Jacobian afresh at every iteration, and the default options test the residual against
+#      `f_abstol` alone (`f_reltol = 0`), so a slack `f_abstol` stops a step above round-off.
 #
 
 using LinearAlgebra
@@ -348,8 +348,8 @@ let
             maximum(abs, mid.final .- rk4.final) / maximum(abs, mid.final), nsteps))
 
     # THE claim.  The conservation of H rests on the *converged* midpoint increment lying in
-    # the range of G(ubar).  An unconverged one does not, and with a lagged Jacobian the
-    # convergence is linear, so a slack tolerance is not a small compromise.
+    # the range of G(ubar).  An unconverged one does not, so a slack residual tolerance is not
+    # a small compromise.
     header("   the residual tolerance is what buys the conservation law")
     τ0 = default_f_abstol(Float64, nbasis(s), u0)
     drifts = [(τ, run(Integrator(f, ImplicitMidpoint(), Δt; f_abstol = τ), 50).drift)

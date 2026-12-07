@@ -30,9 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `f_reltol = 0`, `min_iterations = 1` and `max_iterations = 40`. With `f_reltol = 0` the
   residual test is `f_abstol` alone; `Options`' own `f_reltol = √eps` stops a step above the
   round-off floor and drifts `H2` of a Gonzalez run on the Miura flow by `1.9e-11` over 125
-  steps, against the `1e-11` that the tests hold. For an implicit method, a keyword that `Options`
-  does not take raises its `MethodError`, and `Options` refuses a negative or `NaN` `f_abstol` and
-  `max_iterations < min_iterations` with an `ArgumentError`.
+  steps, against the `1e-11` that the tests hold. A `û₀` that holds a `NaN` sets no amplitude,
+  and the default `f_abstol` is then `default_f_abstol(T, N)`.
+- The keywords of `Integrator` now pass the checks of `GeometricSolvers.Options`, for the
+  explicit methods too: a keyword that `Options` does not take, among them the five removed ones,
+  raises its `MethodError`; a negative or `NaN` `f_abstol` and `max_iterations < min_iterations`
+  raise an `ArgumentError`; and a `max_iterations` above `typemax(Int32)` raises an
+  `InexactError` (K12).
 - A singular Newton matrix still ends the step with an `ErrorException` that says the step size is
   probably too large, but the message no longer names a pivot: GeometricSolvers reports the
   singular factor as the status `SINGULAR`, which carries none.

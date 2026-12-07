@@ -280,15 +280,19 @@ fresh factor.
     such as `Newton(; linsolve = QRFactorization())`; write `using GeometricSolvers` for the
     names.
   - `formulation = :dense`: see below.
-  - `û₀`: the initial state, which sets the amplitude in the default `f_abstol`.
+  - `û₀`: the initial state, which sets the amplitude in the default `f_abstol`. A `û₀` that
+    holds a `NaN` sets none, and the default is then `default_f_abstol(T, N)`.
   - `f_abstol = default_f_abstol(T, N, û₀)`, `f_reltol = 0`, `min_iterations = 1`,
-    `max_iterations = 40`: passed to `GeometricSolvers.Options`. With `f_reltol = 0` the
+    `max_iterations = 40`: passed to `GeometricSolvers.Options`, which raises an
+    `ArgumentError` on a negative or `NaN` `f_abstol` and on `max_iterations < min_iterations`,
+    and an `InexactError` on a `max_iterations` above `typemax(Int32)`. With `f_reltol = 0` the
     residual test is `f_abstol` alone. `Options`' own default `f_reltol = √eps` stops a step at
     ``\sqrt{\varepsilon} \lVert F(\hat{u}^n) \rVert``, above the round-off floor: Gonzalez on
     the Miura flow at `N = 20`, `Δt = 1.6e-3`, then drifts ``H_2`` by
     ``1.9 \times 10^{-11}`` over 125 steps, against ``5 \times 10^{-15}``.
   - any other `GeometricSolvers.Options` keyword, such as `x_reltol`. A keyword that `Options`
-    does not take raises its `MethodError` for an implicit method; an explicit one ignores it.
+    does not take raises its `MethodError`, for every method: an explicit method builds the
+    `Options` too, and solves nothing with them.
 
 [`GeometricBrackets.laststep`](@ref) reads the status of the last implicit step.
 
@@ -359,10 +363,17 @@ function default_solver()
         Newton(; linsolve = LUFactorization(), globalization = Backtracking()))
 end
 
+# The default `f_abstol` of `Integrator`. A `û₀` that holds a `NaN` sets no amplitude, so it
+# counts as no `û₀`; a caller's `f_abstol` never comes here and goes to `Options` unchanged.
+function integrator_f_abstol(::Type{T}, ndofs::Integer, û₀) where {T}
+    tol = default_f_abstol(T, ndofs, û₀)
+    return isnan(tol) ? default_f_abstol(T, ndofs) : tol
+end
+
 function Integrator(f::AbstractFlow{T}, method::IntegratorMethod, Δt::Real;
         solver::NonlinearMethod = default_solver(),
         û₀ = nothing,
-        f_abstol = default_f_abstol(T, nbasis(space(f)), û₀),
+        f_abstol = integrator_f_abstol(T, nbasis(space(f)), û₀),
         f_reltol = 0,
         min_iterations::Integer = 1,
         max_iterations::Integer = 40,
@@ -373,16 +384,17 @@ function Integrator(f::AbstractFlow{T}, method::IntegratorMethod, Δt::Real;
     formulation in (:dense, :mixed) || throw(ArgumentError(
         "formulation must be :dense or :mixed, but got :$(formulation)"))
 
+    # `Options` raises its own error on a keyword it does not take, and on a negative or NaN
+    # `f_abstol` or `max_iterations < min_iterations`. It is built for every method, so an
+    # explicit method refuses the same keywords as an implicit one.
+    options = Options(T; f_abstol, f_reltol, min_iterations, max_iterations, kwargs...)
+
     if isexplicit(method)
         # The explicit methods evaluate `vectorfield` and nothing else, so the formulation is
         # not a choice they have: `poisson_apply` is already matrix-free.
         return Integrator{T, typeof(f), typeof(method), Nothing, Nothing}(
             f, method, dt, nothing, nothing, [zeros(T, N)], T[], :dense)
     end
-
-    # `Options` raises its own error on a keyword it does not take, and on a negative or NaN
-    # `f_abstol` or `max_iterations < min_iterations`.
-    options = Options(T; f_abstol, f_reltol, min_iterations, max_iterations, kwargs...)
 
     # `params` carries the state at the beginning of the step; the solver passes it through
     # to both callbacks, so the solver itself can be built once, outside the loop.

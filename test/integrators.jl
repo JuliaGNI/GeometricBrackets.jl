@@ -313,11 +313,21 @@ Random.seed!(0x5c1e9a3b)
     @testset "$(rpad("solver is built once and reused across steps",76))" begin
         integ = Integrator(sys.flow1, ImplicitMidpoint(), 1e-3)
         solver = integ.solver
+        # The residual buffer of the first `Newton` holds the residual of the last iterate. It
+        # starts as NaN here, so a step that solves with any other solver leaves it NaN.
+        Fx = integ.solver.state.states[1].Fx
+        fill!(Fx, NaN)
         û = copy(u0)
         for _ in 1:5
             integrate_step!(û, integ)
         end
         @test integ.solver === solver
+        @test integ.solver.x === integ.cache[2]
+        r = similar(û)
+        GeometricBrackets.residual!(
+            r, ImplicitMidpoint(), sys.flow1, integ.cache[1], û, 1e-3)
+        @test all(isfinite, Fx)
+        @test maximum(abs, Fx .- r) < 1e-14
     end
 
     # keywords that `Integrator` does not take
@@ -390,6 +400,20 @@ Random.seed!(0x5c1e9a3b)
         @test GeometricBrackets.laststep(ok).status.iterations == n₁ > 1
         @test v₂ ≈ v atol = 1e-14
 
+        # and so does the mixed step, whose auxiliary is re-seeded from uⁿ: it takes the
+        # iterations of the dense step, and the same again when it is repeated. An auxiliary
+        # kept from the step before starts the first step from v = 0 and the repeat from its
+        # root, so the counts differ.
+        mixed = Integrator(
+            sys.flow2, ImplicitMidpoint(), 1e-3; û₀ = u0, formulation = :mixed)
+        dense = Integrator(sys.flow2, ImplicitMidpoint(), 1e-3; û₀ = u0)
+        integrate_step!(copy(u0), dense)
+        n_dense = GeometricBrackets.laststep(dense).status.iterations
+        integrate_step!(copy(u0), mixed)
+        @test GeometricBrackets.laststep(mixed).status.iterations == n_dense > 1
+        integrate_step!(copy(u0), mixed)
+        @test GeometricBrackets.laststep(mixed).status.iterations == n_dense
+
         # an explicit method solves nothing, so it has no record
         @test_throws r"^ArgumentError: laststep: the explicit method" GeometricBrackets.laststep(
             Integrator(sys.flow1, ExplicitEuler(), 1e-3))
@@ -445,6 +469,51 @@ Random.seed!(0x5c1e9a3b)
             ((min_iterations = 3, max_iterations = 2),
             r"^ArgumentError: max_iterations = 2 is below min_iterations = 3"))
             @test_throws pattern Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; kw...)
+        end
+    end
+
+    @testset "$(rpad("a tolerance from the state, and the keywords of an explicit method",76))" begin
+        N = nbasis(s)
+        tol(û₀) = Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; û₀).solver.options.f_abstol
+        all_nan = fill(NaN, N)
+        one_nan = copy(u0)
+        one_nan[3] = NaN
+        one_inf = copy(u0)
+        one_inf[3] = Inf
+
+        # a `û₀` that holds a `NaN` sets no amplitude, so it counts as no `û₀`
+        @test tol(all_nan) == default_f_abstol(Float64, N)
+        @test tol(one_nan) == default_f_abstol(Float64, N)
+        @test default_f_abstol(Float64, N) > 0
+        # an `Inf` does set one, as `default_f_abstol` gives it
+        @test tol(one_inf) == Inf
+        # and any other `û₀` keeps the value of `default_f_abstol`
+        for û₀ in (nothing, zeros(N), 3e8 .* u0)
+            @test tol(û₀) == default_f_abstol(Float64, N, û₀)
+        end
+        @test tol(3e8 .* u0) > default_f_abstol(Float64, N)
+
+        # a step of a `NaN` state then warns once, and its status says why
+        integ = Integrator(sys.flow1, ImplicitMidpoint(), 1e-3; û₀ = all_nan)
+        @test_logs (:warn, r"the nonlinear solver did not converge") integrate_step!(
+            copy(all_nan), integ)
+        @test GeometricBrackets.laststep(integ).status.code == NONFINITE
+
+        # a caller's `f_abstol` goes to `Options` unchanged, so a `NaN` one is its error
+        @test_throws r"^ArgumentError: f_abstol must be non-negative" Integrator(
+            sys.flow1, ImplicitMidpoint(), 1e-3; û₀ = u0, f_abstol = NaN)
+
+        # an explicit method builds the `Options` too, so it refuses the same keywords and
+        # values, and takes the same `û₀`
+        for meth in (ExplicitEuler(), RungeKutta4())
+            @test Integrator(sys.flow1, meth, 1e-3) isa Integrator
+            @test Integrator(sys.flow1, meth, 1e-3; û₀ = all_nan) isa Integrator
+            for name in removed
+                @test_throws Regex("^MethodError: no method matching GeometricSolvers\\.Options\\(.*\\b$(name)::Int64\\)") Integrator(
+                    sys.flow1, meth, 1e-3; (name => 5,)...)
+            end
+            @test_throws r"^ArgumentError: f_abstol must be non-negative" Integrator(
+                sys.flow1, meth, 1e-3; f_abstol = -1.0)
         end
     end
 end
