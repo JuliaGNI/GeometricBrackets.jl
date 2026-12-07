@@ -9,12 +9,15 @@
 # Below ε ≈ 1e-9 the true `Σ₂₂` is far below one ulp of 9 m₀. The two rounded sums then land
 # on different floats -- `Σ₂₂` is pure rounding residue, and the relative error `er` of `𝔻ₛ`
 # is large -- or on the same float, and `Σ₂₂ = 0`. The second outcome loses the whole term, and
-# `er` equals the relative size of `Σ₂₂` in `𝔻ₛ`, 0.2108 here. Which outcome occurs depends
-# only on the summation order of `dot`, which OpenBLAS chooses per CPU.
+# `er` equals the relative size of `Σ₂₂` in `𝔻ₛ`, 0.2108 here. Which outcome occurs depends on
+# the summation order: of `dot`, which OpenBLAS chooses per CPU, and of the package's own sums
+# that form its inputs, which `--check-bounds` changes.
 #
-# This script sums in the natural order, the reversed order and 198 random orders, and prints
-# per spread how often `M₂ - m₀ β̄₂² == 0` and the range of `er`. Then it checks the assertions
-# of the testset over all orders.
+# This script varies the order of `dot` alone. It sums in the natural order, the reversed order
+# and 198 random orders, and prints per spread how often `M₂ - m₀ β̄₂² == 0` and the range of
+# `er`. Then it checks over all orders the assertions of the testset, and assertions of
+# monotone growth, `issorted(er)`, `er[end] / er[1] > 1e6` and `er[end] > 1e3`, which the
+# second outcome breaks.
 #
 # Run: julia --project=scripts --startup-file=no scripts/verify_recentring_orders.jl
 # It needs only the package and SimpleSplines, so `--project=.` runs it as well.
@@ -65,10 +68,18 @@ for (i, ε) in enumerate(εs)
         ", er ∈ [", minimum(E[:, i]), ", ", maximum(E[:, i]), "]")
 end
 
-old(e) = issorted(e) && e[1] > 1e3 * ec[1] && e[end] / e[1] > 1e6 && e[end] > 1e3
-new(e) = e[1] > 1e3 * ec[1] && e[2] > 10 * e[1] && minimum(e[3:end]) > 0.1
-println("the former assertions fail in ", count(i -> !old(E[i, :]), axes(E, 1)), " orders")
-println("the present assertions fail in ", count(i -> !new(E[i, :]), axes(E, 1)), " orders")
+monotone(e) = issorted(e) && e[1] > 1e3 * ec[1] && e[end] / e[1] > 1e6 && e[end] > 1e3
+asserted(e) = e[1] > 1e3 * ec[1] && e[2] > 10 * e[1] && minimum(e[3:end]) > 0.1
+println("assertions of monotone growth fail in ",
+    count(i -> !monotone(E[i, :]), axes(E, 1)), " orders")
+println("the assertions of the testset fail in ",
+    count(i -> !asserted(E[i, :]), axes(E, 1)), " orders")
 println("margins: min er[1]/ec[1] = ", minimum(E[:, 1]) / ec[1],
     ", min er[2]/er[1] = ", minimum(E[:, 2] ./ E[:, 1]),
     ", min er[3:end] = ", minimum(E[:, 3:end]))
+
+# the assertions of the testset must hold in every order; the monotone ones must fail in some,
+# or the sweep has not reached the outcome that the testset guards against
+failed = count(i -> !asserted(E[i, :]), axes(E, 1)) > 0 ||
+         all(i -> monotone(E[i, :]), axes(E, 1))
+exit(failed ? 1 : 0)
