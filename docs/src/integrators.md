@@ -48,30 +48,45 @@ exactly.
 
 ## The nonlinear solve
 
-[`Integrator`](@ref) builds one `SimpleSolvers.NewtonSolver` and reuses it across every
-step. Its `refactorize` option is the quasi-Newton scheme these problems want: the Jacobian
-is factorised once and reused for several iterations.
+[`Integrator`](@ref) solves every implicit step with GeometricSolvers. It builds one
+`NonlinearSolver` from a `NonlinearProblem` and its keyword `solver`, a
+`GeometricSolvers.NonlinearMethod`, and reuses that solver across every step. The default is
+
+```julia
+using GeometricSolvers
+
+Fallback(Newton(; linsolve = LUFactorization(), globalization = Static()),
+    Newton(; linsolve = LUFactorization(), globalization = Backtracking()))
+```
+
+and any other method takes its place, such as `solver = Newton(; linsolve =
+QRFactorization())`. GeometricBrackets exports none of these names: write
+`using GeometricSolvers` for them. [`GeometricBrackets.laststep`](@ref) returns the status of
+the last step and the member of the `Fallback` that took it.
 
 The Jacobian supplied is analytic, including for the Gonzalez discrete gradient, whose
 rank-one correction is differentiated in closed form.
 
-Two choices about the solve are worth knowing about, both measured rather than assumed:
+Four choices about the solve are worth knowing about:
 
-  - **No line search.** The residual is a small perturbation of the identity at these step
-    sizes and Newton converges in two or three iterations from the previous state, so the
-    default `Backtracking` spends several extra residual evaluations per iteration probing a
-    step length that is always accepted at one. The default here is `Static`. Pass
-    `linesearch = Backtracking(Float64)` if a run is pushed to a step size that needs it.
-  - **A LAPACK-backed factorisation.** The factorisation is left to SimpleSolvers, which
-    since 0.13 selects `LapackLU` for a dense Jacobian — it used to default to a hand-written
-    scalar LU, portable and the right choice for the small dense systems it is usually
-    pointed at, but at ``N = 384`` that accounted for **74 % of the cost of an implicit
-    step**, about 17 ms against LAPACK's 0.6 ms. LAPACK is restricted to the element types it
-    provides, so `linear_solver_method = SimpleSolvers.LU()` remains the only option for
-    e.g. `BigFloat`.
-
-Together with the assembly changes of the [Discretisation](@ref) page this took an implicit
-step at ``N = 384`` from 45 ms to 4.2 ms.
+  - **No line search first.** The residual is a small perturbation of the identity at these
+    step sizes and Newton converges in two or three iterations from the previous state, so a
+    backtracking search spends several extra residual evaluations per iteration probing a
+    step length that is always accepted at one. The first member of the default is `Static`.
+    A step that it does not solve is redone from the same start by the second member, with a
+    `Backtracking` line search, and only a failure of both warns.
+  - **A fresh factorisation at every iteration.** A factor reused across iterations
+    (`Newton(; reuse = k)`) converges only linearly and stops above the round-off floor of the
+    residual, which costs the conservation laws: on a metriplectic flow at ``N = 16`` with
+    `reuse = 5`, the energy drifts by ``6 \times 10^{-14}`` relative over 50 steps, against
+    ``7 \times 10^{-16}`` with a fresh factor.
+  - **The residual test is `f_abstol` alone.** `Integrator` passes `f_reltol = 0` to
+    `GeometricSolvers.Options`, whose own default `f_reltol = √eps` stops a step above the
+    round-off floor: Gonzalez on the Miura flow at ``N = 20`` then drifts ``H_2`` by
+    ``1.9 \times 10^{-11}`` over 125 steps, against ``5 \times 10^{-15}``. See
+    [`default_f_abstol`](@ref) for how `f_abstol` is set.
+  - **The factorisation.** `LUFactorization()` factorises the dense Jacobian of the dense
+    formulation, and the sparse Jacobian of the mixed formulation with Sparspak (below).
 
 ## The mixed two-field formulation
 
@@ -103,7 +118,8 @@ middle factor and is sparse where `poisson_matrix` is dense. Better still, the s
 is fixed for the whole run, so one ordering and one symbolic factorisation serve every step.
 
 It is not free: ``2N`` unknowns against ``N``, so the dense form wins while ``N`` is small.
-One step of implicit midpoint on the second KdV flow at ``p = 3``, in milliseconds, both
+One step of implicit midpoint on the second KdV flow at ``p = 3``, measured with the
+Newton solver of GeometricBrackets 0.4, in milliseconds, both
 formulations converging in two Newton iterations:
 
 | ``N`` | dense | mixed | speedup |
@@ -131,13 +147,12 @@ silently different method:
 
 !!! warning "The linear solver is a correctness constraint here"
     The mixed system is block-structured, and UMFPACK mishandles it. From ``N = 768`` upward
-    `SimpleSolvers.UmfpackLU` returns a solution wrong by a factor of 150 *while reporting
-    success*, which surfaces as Newton diverging from a starting point whose residual was
-    already ``10^{-5}``. `SparspakLU` and dense LAPACK both solve the same matrices to the
-    accuracy their condition number allows, so `SparspakLU` — pure Julia, and light — is the
-    default for this formulation, in place of the `UmfpackLU` that SimpleSolvers would
-    otherwise select for a sparse `Float64` Jacobian. Do not override it without checking the
-    residual.
+    UMFPACK returns a solution wrong by a factor of 150 *while reporting success*, which
+    surfaces as Newton diverging from a starting point whose residual was already
+    ``10^{-5}``. Sparspak's LU and dense LAPACK both solve the same matrices to the accuracy
+    their condition number allows, so Sparspak's LU — pure Julia, and light — is the default
+    for this formulation: `LUFactorization()` selects it on the sparse prototype of the mixed
+    Jacobian. Do not pass `linsolve = UMFPACKFactorization()` without checking the residual.
 
 ## Measuring what survives
 
