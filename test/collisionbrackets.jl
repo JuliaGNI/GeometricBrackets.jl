@@ -250,15 +250,15 @@ end
         # Already wrong by three orders more than the centred form at the LOOSEST spread here,
         # and at the two tightest it has no correct digits at all.
         #
-        # How the digits are lost is decided by summation order, so it is not asserted. Below
-        # ε ≈ 1e-9 the true `Σ₂₂ ~ ε²` is far below one ulp of `M₂ ≈ 9 m₀`, so `M₂` and
+        # How the digits are lost is decided by summation order, so it is not asserted. At
+        # ε ≤ 1e-9 the true `Σ₂₂ ~ ε²` is far below one ulp of `M₂ ≈ 9 m₀`, so `M₂` and
         # `m₀ β̄₂²` either round to different floats -- `Σ₂₂` is then rounding residue and
         # `er` grows without bound -- or to the same one, and `Σ₂₂ = 0` loses the whole term:
         # `er` is then 0.2108, the relative size of `Σ₂₂` in `𝔻ₛ`. Both are a total loss, and
         # 0.2108 is the least error either can give. Of the 200 summation orders of
         # `scripts/verify_recentring_orders.jl`, the second outcome takes 34 at ε = 1e-11 under
-        # `--check-bounds=auto` and 1 under `--check-bounds=yes`, and some CI runners give it
-        # with the same package versions.
+        # `--check-bounds=auto` and 1 under `--check-bounds=yes` on Julia 1.13.4 on aarch64
+        # macOS, and some CI runners give it with the same package versions.
         @test er[1] > 1e3 * ec[1]
         @test er[2] > 10 * er[1]
         @test minimum(er[3:end]) > 0.1

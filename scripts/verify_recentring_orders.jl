@@ -6,7 +6,7 @@
 # `M₂ = Σ c β₂²` and `m₀ β̄₂²` are both ≈ 9 m₀, and their difference `Σ₂₂ ~ ε²` is what the
 # uncentred form has to recover.
 #
-# Below ε ≈ 1e-9 the true `Σ₂₂` is far below one ulp of 9 m₀. The two rounded sums then land
+# At ε ≤ 1e-9 the true `Σ₂₂` is far below one ulp of 9 m₀. The two rounded sums then land
 # on different floats -- `Σ₂₂` is pure rounding residue, and the relative error `er` of `𝔻ₛ`
 # is large -- or on the same float, and `Σ₂₂ = 0`. The second outcome loses the whole term, and
 # `er` equals the relative size of `Σ₂₂` in `𝔻ₛ`, 0.2108 here. Which outcome occurs depends on
@@ -28,9 +28,9 @@ using SimpleSplines: UniformMesh, Free
 # the helpers of the test file, lines `Q2def` to `tensor_error`, read from the file itself so
 # that this script measures the same reference and the same error norm
 let lines = readlines(joinpath(@__DIR__, "..", "test", "collisionbrackets.jl"))
-    first = findfirst(startswith("Q2def(z)"), lines)
-    last = findfirst(startswith("function difference_derivative"), lines) - 1
-    include_string(Main, join(lines[first:last], "\n"))
+    from = findfirst(startswith("Q2def(z)"), lines)
+    to = findfirst(startswith("function difference_derivative"), lines) - 1
+    include_string(Main, join(lines[from:to], "\n"))
 end
 
 s = TensorSplineSpace(ntuple(_ -> UniformMesh(4, 1.0), 2), 3, Free())
@@ -78,8 +78,8 @@ println("margins: min er[1]/ec[1] = ", minimum(E[:, 1]) / ec[1],
     ", min er[2]/er[1] = ", minimum(E[:, 2] ./ E[:, 1]),
     ", min er[3:end] = ", minimum(E[:, 3:end]))
 
-# the assertions of the testset must hold in every order; the monotone ones must fail in some,
-# or the sweep has not reached the outcome that the testset guards against
-failed = count(i -> !asserted(E[i, :]), axes(E, 1)) > 0 ||
-         all(i -> monotone(E[i, :]), axes(E, 1))
-exit(failed ? 1 : 0)
+# the assertions of the testset must hold in every order. Whether some order reaches the zero
+# outcome depends on the CPU and on `--check-bounds`, so its absence is reported, not failed.
+all(i -> monotone(E[i, :]), axes(E, 1)) &&
+    println("no order gave Σ₂₂ = 0: this run does not exercise the second outcome")
+exit(all(i -> asserted(E[i, :]), axes(E, 1)) ? 0 : 1)
