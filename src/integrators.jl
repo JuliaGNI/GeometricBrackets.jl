@@ -259,7 +259,7 @@ default factorises the Jacobian afresh at every iteration, so a step converges q
 and ends at the round-off floor of its residual, which the conservation laws need. A factor
 reused across iterations (`Newton(; reuse = 5)`) converges only linearly and stops above the
 floor: on a metriplectic flow at `N = 16`, implicit midpoint with `Δt = 1e-3` then drifts the
-energy by ``6 \times 10^{-14}`` relative over 50 steps, against ``7 \times 10^{-16}`` with a
+energy by ``6 \times 10^{-14}`` relative over 50 steps, against about ``10^{-16}`` with a
 fresh factor.
 
 # Keyword arguments
@@ -347,7 +347,7 @@ struct Integrator{T, FT <: AbstractFlow{T}, MT <: IntegratorMethod, ST, RT}
     Δt::T
     solver::ST                  # a GeometricSolvers NonlinearSolver; nothing if explicit
     record::RT                  # a Ref to the record of the last step; nothing if explicit
-    cache::Vector{Vector{T}}    # uⁿ, and the iterate of the solve; unused if explicit
+    cache::Vector{Vector{T}}    # uⁿ, and the iterate of the solve; empty if explicit
     targets::Vector{T}          # level-set values held by a ProjectionMethod
     formulation::Symbol         # :dense (the state alone) or :mixed (state + auxiliary)
 end
@@ -393,7 +393,7 @@ function Integrator(f::AbstractFlow{T}, method::IntegratorMethod, Δt::Real;
         # The explicit methods evaluate `vectorfield` and nothing else, so the formulation is
         # not a choice they have: `poisson_apply` is already matrix-free.
         return Integrator{T, typeof(f), typeof(method), Nothing, Nothing}(
-            f, method, dt, nothing, nothing, [zeros(T, N)], T[], :dense)
+            f, method, dt, nothing, nothing, Vector{T}[], T[], :dense)
     end
 
     # `params` carries the state at the beginning of the step; the solver passes it through
@@ -663,9 +663,8 @@ function _step_outcome(status::SolverStatus)
     return nothing
 end
 
-@noinline _warn_not_converged() = @warn("the nonlinear solver did not converge in this step, with or without a line " *
-                                        "search; the step size is probably too large for the stiffness of this " *
-                                        "discretisation",
+@noinline _warn_not_converged() = @warn("the nonlinear solver did not converge in this step; the step size is " *
+                                        "probably too large for the stiffness of this discretisation",
     maxlog = 3)
 
 """

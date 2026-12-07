@@ -79,7 +79,7 @@ Four choices about the solve are worth knowing about:
     (`Newton(; reuse = k)`) converges only linearly and stops above the round-off floor of the
     residual, which costs the conservation laws: on a metriplectic flow at ``N = 16`` with
     `reuse = 5`, the energy drifts by ``6 \times 10^{-14}`` relative over 50 steps, against
-    ``7 \times 10^{-16}`` with a fresh factor.
+    about ``10^{-16}`` with a fresh factor.
   - **The residual test is `f_abstol` alone.** `Integrator` passes `f_reltol = 0` to
     `GeometricSolvers.Options`, whose own default `f_reltol = √eps` stops a step above the
     round-off floor: Gonzalez on the Miura flow at ``N = 20`` then drifts ``H_2`` by

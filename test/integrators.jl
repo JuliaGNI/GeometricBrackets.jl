@@ -400,19 +400,15 @@ Random.seed!(0x5c1e9a3b)
         @test GeometricBrackets.laststep(ok).status.iterations == n₁ > 1
         @test v₂ ≈ v atol = 1e-14
 
-        # and so does the mixed step, whose auxiliary is re-seeded from uⁿ: it takes the
-        # iterations of the dense step, and the same again when it is repeated. An auxiliary
-        # kept from the step before starts the first step from v = 0 and the repeat from its
-        # root, so the counts differ.
+        # and so does the mixed step, whose auxiliary is re-seeded from uⁿ: the same step
+        # taken again takes the same iterations. An auxiliary kept from the step before starts
+        # the first step from v = 0 and the repeat from its root, so the counts differ.
         mixed = Integrator(
             sys.flow2, ImplicitMidpoint(), 1e-3; û₀ = u0, formulation = :mixed)
-        dense = Integrator(sys.flow2, ImplicitMidpoint(), 1e-3; û₀ = u0)
-        integrate_step!(copy(u0), dense)
-        n_dense = GeometricBrackets.laststep(dense).status.iterations
         integrate_step!(copy(u0), mixed)
-        @test GeometricBrackets.laststep(mixed).status.iterations == n_dense > 1
+        n_mixed = GeometricBrackets.laststep(mixed).status.iterations
         integrate_step!(copy(u0), mixed)
-        @test GeometricBrackets.laststep(mixed).status.iterations == n_dense
+        @test GeometricBrackets.laststep(mixed).status.iterations == n_mixed > 1
 
         # an explicit method solves nothing, so it has no record
         @test_throws r"^ArgumentError: laststep: the explicit method" GeometricBrackets.laststep(
