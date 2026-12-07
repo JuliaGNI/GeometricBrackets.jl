@@ -320,7 +320,7 @@ Random.seed!(0x5c1e9a3b)
         @test integ.solver === solver
     end
 
-    # the keywords that `Integrator` no longer takes
+    # keywords that `Integrator` does not take
     removed = (:refactorize, :linesearch, :fallback_linesearch, :linear_solver_method,
         :verbosity)
 

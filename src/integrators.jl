@@ -288,7 +288,7 @@ fresh factor.
     the Miura flow at `N = 20`, `Δt = 1.6e-3`, then drifts ``H_2`` by
     ``1.9 \times 10^{-11}`` over 125 steps, against ``5 \times 10^{-15}``.
   - any other `GeometricSolvers.Options` keyword, such as `x_reltol`. A keyword that `Options`
-    does not take raises its `MethodError` here.
+    does not take raises its `MethodError` for an implicit method; an explicit one ignores it.
 
 [`GeometricBrackets.laststep`](@ref) reads the status of the last implicit step.
 

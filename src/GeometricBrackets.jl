@@ -13,7 +13,7 @@ using SparseArrays
 using MultiIndexArrays: GridTensor, MultiIndexAxis, MultiIndexLazyArray, stencil_indices
 
 # The nonlinear solver of the implicit methods. Imported by name: GeometricSolvers exports
-# generic names, such as `Options` and `solve!`, that would otherwise enter this namespace.
+# generic names, such as `init` and `solve!`, that would otherwise enter this namespace.
 using GeometricSolvers: GeometricSolvers, Backtracking, Fallback, LUFactorization, Newton,
                         NonlinearMethod, NonlinearProblem, Options, SINGULAR, SUCCESS,
                         SolverStatus, Static

@@ -30,8 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `f_reltol = 0`, `min_iterations = 1` and `max_iterations = 40`. With `f_reltol = 0` the
   residual test is `f_abstol` alone; `Options`' own `f_reltol = √eps` stops a step above the
   round-off floor and drifts `H2` of a Gonzalez run on the Miura flow by `1.9e-11` over 125
-  steps, against the `1e-11` that the tests hold. A keyword that `Options` does not take raises
-  its `MethodError`, and `Options` refuses a negative or `NaN` `f_abstol` and
+  steps, against the `1e-11` that the tests hold. For an implicit method, a keyword that `Options`
+  does not take raises its `MethodError`, and `Options` refuses a negative or `NaN` `f_abstol` and
   `max_iterations < min_iterations` with an `ArgumentError`.
 - A singular Newton matrix still ends the step with an `ErrorException` that says the step size is
   probably too large, but the message no longer names a pivot: GeometricSolvers reports the
