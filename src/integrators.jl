@@ -253,28 +253,48 @@ julia> û = project(sys.space, sin); integrate_step!(û, integ); length(û)
 16
 ```
 
-The solver is a `SimpleSolvers.NewtonSolver` with an analytic Jacobian. Its `refactorize`
-option is the quasi-Newton scheme these problems want: the Jacobian is factorised once and
-reused, and refactorised only when the residual stops decreasing. That matters because an
-assembly costs ``O(N^2 Q)``, and at the resolutions and step counts used here it is the
-whole run time.
+The solver is a GeometricSolvers `NonlinearSolver` with an analytic Jacobian, built by
+`GeometricSolvers.init` from a `NonlinearProblem` and the method `solver`. Each `Newton` of the
+default factorises the Jacobian afresh at every iteration, so a step converges quadratically
+and ends at the round-off floor of its residual, which the conservation laws need. A factor
+reused across iterations (`Newton(; reuse = 5)`) converges only linearly and stops above the
+floor: on a metriplectic flow at `N = 16`, implicit midpoint with `Δt = 1e-3` then drifts the
+energy by ``6 \times 10^{-14}`` relative over 50 steps, against about ``10^{-16}`` with a
+fresh factor.
 
 # Keyword arguments
 
-  - `refactorize = 5`: Newton iterations between Jacobian factorisations.
-  - `linesearch = Static(T)`: no line search, i.e. a full Newton step, which is what the
-    problem wants at these step sizes and is measurably faster than the default
-    `Backtracking`.
-  - `fallback_linesearch = Backtracking(T)`: used to *redo* a step whose first attempt did
-    not converge. See [`_step!`](@ref).
-  - `linear_solver_method`: left to SimpleSolvers, which picks `LapackLU` for the dense
-    formulation and `SparspakLU` for the mixed one. Pass it explicitly to override — e.g.
-    `SimpleSolvers.LU()` for the portable scalar factorisation, which is the only choice for
-    element types LAPACK does not provide, and which accounted for 74 % of an implicit step at
-    `N = 384` before `LapackLU` replaced it.
+  - `solver`: the `GeometricSolvers.NonlinearMethod` that solves every implicit step, in both
+    formulations. The default is
+
+    ```julia
+    Fallback(Newton(; linsolve = LUFactorization(), globalization = Static()),
+        Newton(; linsolve = LUFactorization(), globalization = Backtracking()))
+    ```
+
+    A full Newton step (`Static()`) first, which is what the problem wants at these step sizes
+    and is measurably faster than a line search; a step that it does not solve is *redone*
+    from the same start with a `Backtracking` line search. See [`_step!`](@ref). On the dense
+    formulation `LUFactorization()` is a dense LU; on the mixed one the `SparseMatrixCSC`
+    prototype of the Jacobian selects Sparspak's sparse LU. Any other method takes its place,
+    such as `Newton(; linsolve = QRFactorization())`; write `using GeometricSolvers` for the
+    names.
   - `formulation = :dense`: see below.
-  - `f_abstol = 1e-13`, `max_iterations = 40`: passed through to the solver's options.
-  - any other `SimpleSolvers.Options` keyword.
+  - `û₀`: the initial state, which sets the amplitude in the default `f_abstol`. A `û₀` that
+    holds a `NaN` sets none, and the default is then `default_f_abstol(T, N)`.
+  - `f_abstol = default_f_abstol(T, N, û₀)`, `f_reltol = 0`, `min_iterations = 1`,
+    `max_iterations = 40`: passed to `GeometricSolvers.Options`, which raises an
+    `ArgumentError` on a negative or `NaN` `f_abstol` and on `max_iterations < min_iterations`,
+    and an `InexactError` on a `max_iterations` above `typemax(Int32)`. With `f_reltol = 0` the
+    residual test is `f_abstol` alone. `Options`' own default `f_reltol = √eps` stops a step at
+    ``\sqrt{\varepsilon} \lVert F(\hat{u}^n) \rVert``, above the round-off floor: Gonzalez on
+    the Miura flow at `N = 20`, `Δt = 1.6e-3`, then drifts ``H_2`` by
+    ``1.9 \times 10^{-11}`` over 125 steps, against ``5 \times 10^{-15}``.
+  - any other `GeometricSolvers.Options` keyword, such as `x_reltol`. A keyword that `Options`
+    does not take raises its `MethodError`, for every method: an explicit method builds the
+    `Options` too, and solves nothing with them.
+
+[`GeometricBrackets.laststep`](@ref) reads the status of the last implicit step.
 
 # The mixed two-field formulation
 
@@ -291,8 +311,9 @@ run, so one ordering and symbolic factorisation serve every step. See [`mixed_re
 and [`kernel_operator`](@ref).
 
 It is not free: `2N` unknowns against `N`, so the dense form wins while `N` is small.
-Measured on implicit midpoint on the second KdV flow at `p = 3`, one step in milliseconds, with
-both formulations converging in two Newton iterations and agreeing to 12–14 digits:
+Measured on implicit midpoint on the second KdV flow at `p = 3` with the Newton solver of
+GeometricBrackets 0.4, one step in milliseconds, with both formulations converging in two
+Newton iterations and agreeing to 12–14 digits:
 
 | N | dense | mixed | speedup |
 |---:|---:|---:|---:|
@@ -314,49 +335,71 @@ So the crossover is near `N = 125`, and `:dense` stays the default.
 
 !!! warning "The linear solver is a correctness constraint here"
     The mixed system is block-structured, and UMFPACK mis-handles it: from `N = 768` upward
-    `SimpleSolvers.UmfpackLU` returns a solution wrong by a factor of 150 while reporting
-    success, which shows up as Newton diverging. `SparspakLU` and dense LAPACK both solve the
-    same matrices to the accuracy their condition number allows, so `SparspakLU` is the default
-    for this formulation. Do not override it without checking the residual.
+    `UMFPACKFactorization()` returns a solution wrong by a factor of 150 while reporting
+    success, which shows up as Newton diverging. Sparspak's LU and dense LAPACK both solve the
+    same matrices to the accuracy their condition number allows, so Sparspak's LU, which
+    `LUFactorization()` selects on the sparse prototype, is the default for this formulation.
+    Do not pass `linsolve = UMFPACKFactorization()` without checking the residual.
 """
-struct Integrator{T, FT <: AbstractFlow{T}, MT <: IntegratorMethod, ST, CT, BT, BCT}
+struct Integrator{T, FT <: AbstractFlow{T}, MT <: IntegratorMethod, ST, RT}
     flow::FT
     method::MT
     Δt::T
-    solver::ST
-    state::CT
-    # the same problem with a line search; a separate type parameter because the line
-    # search is part of the solver's type
-    fallback::BT
-    fallbackstate::BCT
-    cache::Vector{Vector{T}}
+    solver::ST                  # a GeometricSolvers NonlinearSolver; nothing if explicit
+    record::RT                  # a Ref to the record of the last step; nothing if explicit
+    cache::Vector{Vector{T}}    # uⁿ, and the iterate of the solve; empty if explicit
     targets::Vector{T}          # level-set values held by a ProjectionMethod
     formulation::Symbol         # :dense (the state alone) or :mixed (state + auxiliary)
 end
 
+# The record of one implicit step that `laststep` returns: the status of the solve, and the
+# index of the `Fallback` member whose result the step took.
+const StepRecord{T} = @NamedTuple{status::SolverStatus{T}, member::Int}
+
+# The default `solver` of `Integrator`: a full Newton step first, and a line search for a step
+# that the first member does not solve, each restarted from the start of the step.
+function default_solver()
+    Fallback(Newton(; linsolve = LUFactorization(), globalization = Static()),
+        Newton(; linsolve = LUFactorization(), globalization = Backtracking()))
+end
+
+# The default `f_abstol` of `Integrator`. A `û₀` that holds a `NaN` sets no amplitude, so it
+# counts as no `û₀`; a caller's `f_abstol` never comes here and goes to `Options` unchanged.
+function integrator_f_abstol(::Type{T}, ndofs::Integer, û₀) where {T}
+    tol = default_f_abstol(T, ndofs, û₀)
+    return isnan(tol) ? default_f_abstol(T, ndofs) : tol
+end
+
 function Integrator(f::AbstractFlow{T}, method::IntegratorMethod, Δt::Real;
-        refactorize::Integer = 5,
+        solver::NonlinearMethod = default_solver(),
         û₀ = nothing,
-        f_abstol = default_f_abstol(T, nbasis(space(f)), û₀),
+        f_abstol = integrator_f_abstol(T, nbasis(space(f)), û₀),
+        f_reltol = 0,
         min_iterations::Integer = 1,
-        max_iterations::Integer = 40, verbosity::Integer = 0,
-        linesearch = Static(T), fallback_linesearch = Backtracking(T),
-        linear_solver_method = missing, formulation::Symbol = :dense,
+        max_iterations::Integer = 40,
+        formulation::Symbol = :dense,
         kwargs...) where {T}
     N = nbasis(space(f))
     dt = convert(T, Δt)
     formulation in (:dense, :mixed) || throw(ArgumentError(
         "formulation must be :dense or :mixed, but got :$(formulation)"))
 
+    # `Options` raises its own error on a keyword it does not take, and on a negative or NaN
+    # `f_abstol` or `max_iterations < min_iterations`. It is built for every method, so an
+    # explicit method refuses the same keywords as an implicit one.
+    options = Options(T; f_abstol, f_reltol, min_iterations, max_iterations, kwargs...)
+
     if isexplicit(method)
         # The explicit methods evaluate `vectorfield` and nothing else, so the formulation is
         # not a choice they have: `poisson_apply` is already matrix-free.
-        return Integrator{T, typeof(f), typeof(method), Nothing, Nothing, Nothing, Nothing}(
-            f, method, dt, nothing, nothing, nothing, nothing, [zeros(T, N)], T[], :dense)
+        return Integrator{T, typeof(f), typeof(method), Nothing, Nothing}(
+            f, method, dt, nothing, nothing, Vector{T}[], T[], :dense)
     end
 
-    # `params` carries the state at the beginning of the step; SimpleSolvers passes it
-    # through to both callbacks, so the solver itself can be built once, outside the loop.
+    # `params` carries the state at the beginning of the step; the solver passes it through
+    # to both callbacks, so the solver itself can be built once, outside the loop.
+    un = zeros(T, N)
+    params = (un = un,)
     if formulation === :mixed
         n = mixed_dimension(method, N)
         proto = mixed_jacobian_prototype(f, method)
@@ -366,53 +409,45 @@ function Integrator(f::AbstractFlow{T}, method::IntegratorMethod, Δt::Real;
         # `f_abstol` therefore means the same thing here as in the dense formulation.
         σ = mixed_row_scale(space(f))
 
-        # `SparspakLU` rather than the `UmfpackLU` that SimpleSolvers would otherwise pick for
-        # a sparse Float64 Jacobian. This is a correctness requirement, not a preference:
-        # UMFPACK's ordering and threshold pivoting mis-handle this particular *block*
-        # structure, and from N = 768 upward it returns a solution wrong by a factor of 150
-        # while reporting `issuccess`. Sparspak solves the same matrices to the accuracy their
-        # condition number allows, and dense LAPACK agrees with it. See the notes on
-        # `formulation` in the `Integrator` docstring.
-        lsm = linear_solver_method === missing ? SparspakLU() : linear_solver_method
-
-        Fm!(r, z, params) = mixed_residual!(r, method, f, params.un, z, dt, σ)
-        Jm!(j, z, params) = mixed_jacobian!(j, method, f, params.un, z, dt, σ)
-
-        newton_mixed(ls) = NewtonSolver(zeros(T, n), zeros(T, n);
-            F = Fm!, var"DF!" = Jm!, refactorize = refactorize,
-            jacobian_prototype = copy(proto),
-            linesearch = ls,
-            linear_solver_method = lsm,
-            f_abstol = f_abstol,
-            min_iterations = min_iterations,
-            max_iterations = max_iterations,
-            verbosity = verbosity, kwargs...)
-        solver = newton_mixed(linesearch)
-        fallback = newton_mixed(fallback_linesearch)
-        cache = [zeros(T, N), zeros(T, n)]
+        # The `SparseMatrixCSC` prototype makes `LUFactorization()` Sparspak's sparse LU. This
+        # is a correctness requirement, not a preference: UMFPACK's ordering and threshold
+        # pivoting mis-handle this particular *block* structure, and from N = 768 upward it
+        # returns a solution wrong by a factor of 150 while reporting success. Sparspak solves
+        # the same matrices to the accuracy their condition number allows, and dense LAPACK
+        # agrees with it. See the notes on `formulation` in the `Integrator` docstring.
+        Fm!(r, z, params) = (mixed_residual!(r, method, f, params.un, z, dt, σ); r)
+        Jm!(j, z, params) = (mixed_jacobian!(j, method, f, params.un, z, dt, σ); j)
+        problem = NonlinearProblem(Fm!, Jm!; jacobian_prototype = copy(proto))
+        z = zeros(T, n)
     else
-        F!(y, x, params) = residual!(y, method, f, params.un, x, dt)
-        J!(j, x, params) = residual_jacobian!(j, method, f, params.un, x, dt)
-
-        newton_dense(ls) = NewtonSolver(zeros(T, N), zeros(T, N);
-            F = F!, var"DF!" = J!, refactorize = refactorize,
-            linesearch = ls,
-            linear_solver_method = linear_solver_method,
-            f_abstol = f_abstol,
-            min_iterations = min_iterations,
-            max_iterations = max_iterations,
-            verbosity = verbosity, kwargs...)
-        solver = newton_dense(linesearch)
-        fallback = newton_dense(fallback_linesearch)
-        cache = [zeros(T, N)]
+        F!(y, x, params) = (residual!(y, method, f, params.un, x, dt); y)
+        J!(j, x, params) = (residual_jacobian!(j, method, f, params.un, x, dt); j)
+        problem = NonlinearProblem(F!, J!)
+        z = zeros(T, N)
     end
 
-    state = SolverState(solver)
-    fbstate = SolverState(fallback)
+    nls = GeometricSolvers.init(problem, z, solver, params; options)
+    record = Ref{Union{Nothing, StepRecord{T}}}(nothing)
 
-    Integrator{T, typeof(f), typeof(method), typeof(solver), typeof(state),
-        typeof(fallback), typeof(fbstate)}(
-        f, method, dt, solver, state, fallback, fbstate, cache, T[], formulation)
+    Integrator{T, typeof(f), typeof(method), typeof(nls), typeof(record)}(
+        f, method, dt, nls, record, [un, z], T[], formulation)
+end
+
+"""
+    GeometricBrackets.laststep(integ::Integrator)
+
+The record of the last implicit step of `integ`, as a `NamedTuple` `(; status, member)`:
+`status` is the `GeometricSolvers.SolverStatus` of the solve, and `member` the index of the
+`Fallback` member whose result the step took (`1` for a `solver` that is no `Fallback`). It is
+`nothing` before the first step. An integrator of an explicit method solves nothing, and
+`laststep` raises an `ArgumentError` for it.
+
+`laststep` is public and not exported.
+"""
+function laststep(integ::Integrator)
+    integ.solver === nothing && throw(ArgumentError(
+        "laststep: the explicit method $(integ.method) solves no nonlinear system"))
+    return integ.record[]
 end
 
 Base.eltype(::Integrator{T}) where {T} = T
@@ -568,48 +603,68 @@ end
 @doc raw"""
     _step!(û, method, integrator)
 
-One implicit step: a full Newton step first, and a line search only if that fails.
+One implicit step, solved from ``\hat{u}^n`` with the `solver` of the integrator: with the
+default, a full Newton step first, and a line search only if that fails.
 
-The fast path is `SimpleSolvers.Static` — no line search — because at these
+The fast path is GeometricSolvers' `Static` — no line search — because at these
 step sizes the residual is a small perturbation of the identity and Newton converges in two
 or three iterations from the previous state, so a backtracking search spends several extra
 residual evaluations per iteration probing a step length that is accepted at one.
 
-It is not always enough. On the large-amplitude Miura initial condition, implicit midpoint on
-the second flow fails to reach the tolerance on about 1 % of its steps. Measured, those steps
-land on the same state to every digit that matters — a line search changes the final field by
-less than ``10^{-4}`` relative over four hundred steps — so the failures are consequence-free
-here. That is a statement about one problem, though, not a guarantee, and a run that silently
-accepts unconverged steps has no way to tell the two apart.
-
-So the step is *redone* from ``\hat{u}^n`` with `fallback_linesearch` when the first attempt
-does not converge, and only a failure of both is warned about. The cost is paid on the
-1 % of steps that need it rather than on all of them.
+It need not always be enough, and a run that silently accepts unconverged steps has no way to
+tell a harmless failure from a harmful one. So the default `Fallback` *redoes* the step from
+``\hat{u}^n`` with a `Backtracking` line search when the first member does not converge, and
+only a failure of both is warned about (see [`_step_outcome`](@ref)). The cost is paid only on
+the steps that need it. On the large-amplitude Miura initial condition at `N = 64`, implicit
+midpoint on the second flow with `Δt = 1e-3` redoes none of its first 400 steps, in either
+formulation; [`GeometricBrackets.laststep`](@ref) tells which member took a step.
 """
 function _step!(û, method::IntegratorMethod, integ::Integrator)
     integ.formulation === :mixed && return _step_mixed!(û, method, integ)
 
-    un = integ.cache[1]
+    un, z = integ.cache
     un .= û
-    params = (un = un,)
-
-    # A singular Newton matrix is a statement about the step size, not a bug. SimpleSolvers'
-    # `ldiv!` reports it as a bare `SingularException(k)` naming the zero pivot, which says
-    # nothing about what to do; it is caught here and given the context the caller needs.
-    _solve_or_explain!(û, integ.solver, integ.state, params)
-    converged(integ.solver, integ.state) && return û
-
-    û .= un
-    _solve_or_explain!(û, integ.fallback, integ.fallbackstate, params)
-    converged(integ.fallback, integ.fallbackstate) || _warn_not_converged()
+    z .= un
+    _solve!(integ)
+    û .= z
     return û
 end
 
-converged(s, st) = SimpleSolvers.isconverged(SimpleSolvers.status(s, st))
+"""
+    _solve!(integ)
 
-@noinline _warn_not_converged() = @warn("the nonlinear solver did not converge in this step, with or without a line " *
-                                        "search; the step size is probably too large for the stiffness of this " *
-                                        "discretisation",
+Solve the step from the iterate `integ.cache[2]` in place, record its status for
+[`GeometricBrackets.laststep`](@ref), and act on the status with [`_step_outcome`](@ref).
+"""
+function _solve!(integ::Integrator)
+    _, status = GeometricSolvers.solve!(integ.solver, integ.cache[2])
+    member = integ.solver.method isa Fallback ?
+             Int(GeometricSolvers.fallback_member(integ.solver.state)) : 1
+    integ.record[] = (; status, member)
+    _step_outcome(status)
+    return integ
+end
+
+"""
+    _step_outcome(status)
+
+What a step does with the `GeometricSolvers.SolverStatus` of its solve: nothing on `SUCCESS`;
+an `ErrorException` on `SINGULAR`; on any other code (`MAXITERS`, `STALLED`, `NONFINITE`,
+`LINESEARCH_FAILED`) a warning, at most three times, and the step keeps the iterate of the
+last member of the solver.
+
+A singular Newton matrix is a statement about the step size, not a bug, so the error says so.
+The status carries no pivot, so the message names none.
+"""
+function _step_outcome(status::SolverStatus)
+    status.code == SINGULAR && error("the Newton matrix is singular; the step size is " *
+          "probably too large for the stiffness of this discretisation")
+    status.code == SUCCESS || _warn_not_converged()
+    return nothing
+end
+
+@noinline _warn_not_converged() = @warn("the nonlinear solver did not converge in this step; the step size is " *
+                                        "probably too large for the stiffness of this discretisation",
     maxlog = 3)
 
 """
@@ -617,43 +672,18 @@ converged(s, st) = SimpleSolvers.isconverged(SimpleSolvers.status(s, st))
 
 One step of the mixed two-field formulation: solve the `2N` system in `(y, v)` and keep `y`.
 
-The auxiliary is re-seeded by solving `M v = ∂H/∂u(uⁿ)` at the start of each step and each retry
+The auxiliary is re-seeded by solving `M v = ∂H/∂u(uⁿ)` at the start of each step
 (see [`mixed_initial_guess!`](@ref)), so the solve starts from a consistent pair rather than
-from whatever the previous step left behind.
+from whatever the previous step left behind. A `Fallback` starts each later member from the
+same pair.
 """
 function _step_mixed!(û, ::IntegratorMethod, integ::Integrator)
-    un = integ.cache[1]
-    z = integ.cache[2]
+    un, z = integ.cache
     un .= û
-    params = (un = un,)
 
     mixed_initial_guess!(z, integ.flow, un)
-    _solve_or_explain!(z, integ.solver, integ.state, params)
-    if converged(integ.solver, integ.state)
-        û .= @view z[eachindex(û)]
-        return û
-    end
-
-    mixed_initial_guess!(z, integ.flow, un)
-    _solve_or_explain!(z, integ.fallback, integ.fallbackstate, params)
-    converged(integ.fallback, integ.fallbackstate) || _warn_not_converged()
+    _solve!(integ)
     û .= @view z[eachindex(û)]
-    return û
-end
-
-"""
-    _solve_or_explain!(û, solver, state, params)
-
-`solve!`, with a singular Newton matrix reported as the step-size statement it is.
-"""
-function _solve_or_explain!(û, solver, state, params)
-    try
-        solve!(û, solver, state, params)
-    catch err
-        err isa LinearAlgebra.SingularException || rethrow()
-        error("the Newton matrix is singular at pivot $(err.info); the step size is " *
-              "probably too large for the stiffness of this discretisation")
-    end
     return û
 end
 

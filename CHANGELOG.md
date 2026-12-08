@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- The implicit methods solve each step with GeometricSolvers 0.1.5 in place of SimpleSolvers,
+  which is no longer a dependency. Julia 1.13 is the floor (`julia = "1.13"`), as it is
+  GeometricSolvers'; the Sparspak floor rises to 0.3.15, the version that GeometricSolvers'
+  Sparspak extension takes.
+- `LapackLU` is no longer exported. The factorisations, the methods and the line searches are
+  GeometricSolvers' names, which this package does not re-export: write `using GeometricSolvers`.
+- `Integrator` takes one keyword `solver`, any `GeometricSolvers.NonlinearMethod`, in place of
+  `refactorize`, `linesearch`, `fallback_linesearch` and `linear_solver_method`. The default is
+  `Fallback(Newton(; linsolve = LUFactorization(), globalization = Static()),
+  Newton(; linsolve = LUFactorization(), globalization = Backtracking()))` in both formulations:
+  a full Newton step, and a step that it does not solve redone from the same start with a line
+  search, as before. Each `Newton` factorises the Jacobian afresh at every iteration; a factor
+  reused across iterations (`reuse = 5`) stops a step above the round-off floor and drifts the
+  energy of a metriplectic flow by `6.4e-14` relative over 50 steps, against the `1e-14` that
+  the tests hold. On the mixed formulation the sparse prototype of the Jacobian selects
+  Sparspak's LU, as `SparspakLU` was selected before.
+- The keyword `verbosity` is gone. Every keyword other than `solver`, `û₀` and `formulation`
+  goes to `GeometricSolvers.Options`, with the defaults `f_abstol = default_f_abstol(T, N, û₀)`,
+  `f_reltol = 0`, `min_iterations = 1` and `max_iterations = 40`. With `f_reltol = 0` the
+  residual test is `f_abstol` alone; `Options`' own `f_reltol = √eps` stops a step above the
+  round-off floor and drifts `H2` of a Gonzalez run on the Miura flow by `1.9e-11` over 125
+  steps, against the `1e-11` that the tests hold. A `û₀` that holds a `NaN` sets no amplitude,
+  and the default `f_abstol` is then `default_f_abstol(T, N)`.
+- The keywords of `Integrator` now pass the checks of `GeometricSolvers.Options`, for the
+  explicit methods too: a keyword that `Options` does not take, among them the five removed ones,
+  raises its `MethodError`; a negative or `NaN` `f_abstol` and `max_iterations < min_iterations`
+  raise an `ArgumentError`; and a `max_iterations` above `typemax(Int32)` raises an
+  `InexactError` (K12).
+- A singular Newton matrix still ends the step with an `ErrorException` that says the step size is
+  probably too large, but the message no longer names a pivot: GeometricSolvers reports the
+  singular factor as the status `SINGULAR`, which carries none.
+- The fields of `Integrator` change: `state`, `fallback` and `fallbackstate` are gone, `solver` is
+  a GeometricSolvers `NonlinearSolver`, `record` holds the record that `laststep` returns, and the
+  type has two type parameters fewer.
+
+### Added
+
+- `GeometricBrackets.laststep(integ)`, public and not exported, returns the record of the last
+  implicit step: the `GeometricSolvers.SolverStatus` of its solve and the index of the
+  `Fallback` member whose result the step took.
+- `scripts/verify_recentring_orders.jl` measures both outcomes over 200 summation orders of
+  `dot`. At a spread of `1e-11`, on Julia 1.13.4 on aarch64 macOS, 34 orders give `Σ₂₂ = 0`
+  under `--check-bounds=auto` and 1 under `--check-bounds=yes`; the assertions of the testset
+  hold in all of them. The counts depend on the CPU, because OpenBLAS chooses the order of
+  `dot` per CPU.
+
 ### Fixed
 
 - The testset "RECENTRING is a correctness requirement, not a refinement" no longer asserts
@@ -18,14 +66,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the same package versions. The testset now asserts what both outcomes share: the error
   grows between the two loosest spreads, and at the two tightest it is above 0.1, which is no
   correct digit. No source code changes.
-
-### Added
-
-- `scripts/verify_recentring_orders.jl` measures both outcomes over 200 summation orders of
-  `dot`. At a spread of `1e-11`, on Julia 1.13.4 on aarch64 macOS, 34 orders give `Σ₂₂ = 0`
-  under `--check-bounds=auto` and 1 under `--check-bounds=yes`; the assertions of the testset
-  hold in all of them. The counts depend on the CPU, because OpenBLAS chooses the order of
-  `dot` per CPU.
 
 ## [0.4.1] — 2026-11-25
 

@@ -88,3 +88,15 @@
   exception.
 - **kind:** defect
 - **found:** 2026-11-13
+
+### K12 · `Integrator` raises an `InexactError` for a `max_iterations` above `typemax(Int32)`.
+
+- **location:** `src/integrators.jl:390`
+- **evidence:** `Integrator` passes `max_iterations` to `GeometricSolvers.Options` unchanged, and
+  `Options` stores it as `Int32(max_iterations)` with no range check (GeometricSolvers 0.1.5,
+  `src/base/options.jl:236`). `Integrator(KdVSystem(SplineSpace(20, 3)).flow1,
+  ImplicitMidpoint(), 1e-3; max_iterations = typemax(Int))` raises
+  `InexactError: trunc(Int32, 9223372036854775807)`, and so does the same call with
+  `ExplicitEuler()`. The fix is a range check in `Options` that raises an `ArgumentError`.
+- **kind:** upstream
+- **found:** 2026-12-07
