@@ -49,11 +49,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GeometricBrackets.laststep(integ)`, public and not exported, returns the record of the last
   implicit step: the `GeometricSolvers.SolverStatus` of its solve and the index of the
   `Fallback` member whose result the step took.
-- `scripts/verify_recentring_orders.jl` measures both outcomes over 200 summation orders of
-  `dot`. At a spread of `1e-11`, on Julia 1.13.4 on aarch64 macOS, 34 orders give `Σ₂₂ = 0`
-  under `--check-bounds=auto` and 1 under `--check-bounds=yes`; the assertions of the testset
-  hold in all of them. The counts depend on the CPU, because OpenBLAS chooses the order of
-  `dot` per CPU.
+
+## [0.4.2] — 2026-12-12
+
+### Changed
+
+- SimpleSplines 0.6 is supported alongside 0.3, 0.4 and 0.5:
+  `SimpleSplines = "0.3.1, 0.4, 0.5, 0.6"`. This release of the 0.4 line is made from the
+  `release-0.4` branch and changes no source file; no name or method of GeometricBrackets
+  changes.
+  SimpleSplines 0.6 makes `AbstractBSplineBasis` a subtype of its own `AbstractSplineBasis`
+  in place of `CompactBasisFunctions.Basis`, and GeometricBrackets dispatches on neither. A
+  package that depends on GeometricBrackets can now use SimpleSplines 0.6.1 and its
+  `CyclicBandedLU`.
 
 ### Fixed
 
@@ -67,17 +75,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   grows between the two loosest spreads, and at the two tightest it is above 0.1, which is no
   correct digit. No source code changes.
 
-## [0.4.2] — 2026-12-12
+### Added
 
-### Changed
-
-- SimpleSplines 0.6 is supported alongside 0.3, 0.4 and 0.5:
-  `SimpleSplines = "0.3.1, 0.4, 0.5, 0.6"`. This is a compat-only release of the 0.4 line,
-  made from the `release-0.4` branch; no name or method of GeometricBrackets changes.
-  SimpleSplines 0.6 makes `AbstractBSplineBasis` a subtype of its own `AbstractSplineBasis`
-  in place of `CompactBasisFunctions.Basis`, and GeometricBrackets dispatches on neither. A
-  package that depends on GeometricBrackets can now use SimpleSplines 0.6.1 and its
-  `CyclicBandedLU`.
+- `scripts/verify_recentring_orders.jl` measures both outcomes over 200 summation orders of
+  `dot`. At a spread of `1e-11`, on Julia 1.13.4 on aarch64 macOS, 34 orders give `Σ₂₂ = 0`
+  under `--check-bounds=auto` and 1 under `--check-bounds=yes`; the assertions of the testset
+  hold in all of them. The counts depend on the CPU, because OpenBLAS chooses the order of
+  `dot` per CPU.
 
 ## [0.4.1] — 2026-11-25
 
