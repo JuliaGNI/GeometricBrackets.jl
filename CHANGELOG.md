@@ -5,6 +5,18 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] — 2026-12-12
+
+### Changed
+
+- SimpleSplines 0.6 is supported alongside 0.3, 0.4 and 0.5:
+  `SimpleSplines = "0.3.1, 0.4, 0.5, 0.6"`. This is a compat-only release of the 0.4 line,
+  made from the `release-0.4` branch; no name or method of GeometricBrackets changes.
+  SimpleSplines 0.6 makes `AbstractBSplineBasis` a subtype of its own `AbstractSplineBasis`
+  in place of `CompactBasisFunctions.Basis`, and GeometricBrackets dispatches on neither. A
+  package that depends on GeometricBrackets can now use SimpleSplines 0.6.1 and its
+  `CyclicBandedLU`.
+
 ## [0.4.1] — 2026-11-25
 
 ### Changed
