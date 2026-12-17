@@ -48,8 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   releases `basis`, `degree`, `nbasis`, `nodes` and `order` are the generics of GeometricBase,
   which SimpleSplines and CompactBasisFunctions both extend, so the methods this package adds to
   them are methods of the one function that every package of the ecosystem calls. No code of this
-  package used a name that SimpleSplines 0.7, 0.8 or 0.9 removed or changed, and results do not
-  change.
+  package used a name that SimpleSplines 0.7, 0.8 or 0.9 removed, and the tests pass against these
+  releases without change.
 
 ### Added
 
