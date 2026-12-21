@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Internal
+### Added
 
 - Add `test/quality/explicit_imports.jl` running `ExplicitImports.test_explicit_imports` on
   `GeometricBrackets` with `no_implicit_imports = false` and an explicit ignore list for
