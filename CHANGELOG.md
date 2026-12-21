@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Internal
+
+- Add `test/quality/explicit_imports.jl` running `ExplicitImports.test_explicit_imports` on
+  `GeometricBrackets` with `no_implicit_imports = false` and an explicit ignore list for
+  non-public qualified accesses.
+
 ## [0.5.0] — 2026-12-18
 
 ### Breaking Changes
