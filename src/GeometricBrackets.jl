@@ -24,7 +24,7 @@ import Sparspak
 
 # extended rather than defined here, so that the packages of the ecosystem share one
 # generic function per accessor
-import GeometricBase: basis, degree, integrate, nbasis, nodes, order, value
+import GeometricBase: basis, degree, integrate, invariants, nbasis, nodes, order, value
 import LinearAlgebra: issymmetric, pinv
 import SimpleSplines: basis_integrals, basis_values, derivative_matrix,
                       domainlength, evaluate, mass_factorization, mass_matrix,
