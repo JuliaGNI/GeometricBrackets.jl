@@ -11,12 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `invariants` is the function of GeometricBase, which this package extends, and no longer a
   function of its own. It is still exported, and its methods for `KdVSystem`, `MiuraSystem`,
-  `CamassaHolmSystem` and `BurgersSystem` are the same. `using GeometricBrackets` beside
-  GeometricBase, or beside a package that exports the function of GeometricBase, no longer
+  `CamassaHolmSystem` and `BurgersSystem` are the same. `using GeometricBrackets` beside a
+  package that exports the function of GeometricBase, such as GeometricEquations, no longer
   leaves `invariants` ambiguous. Code that calls `invariants`, or that adds a method to
   `GeometricBrackets.invariants` for a type of its own, works as before; the method now belongs
-  to `GeometricBase.invariants`. Only code that gave the two functions different methods for the
-  same signature has to change, because the second definition now replaces the first.
+  to `GeometricBase.invariants`. Only code that gave the two functions different methods for
+  overlapping signatures has to change, because both methods now belong to one function: for the
+  same signature the second definition replaces the first, which is an error while a package
+  precompiles, and otherwise the more specific method applies or the call is ambiguous.
 
 ### Added
 
