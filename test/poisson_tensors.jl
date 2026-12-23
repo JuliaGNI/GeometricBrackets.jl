@@ -416,24 +416,21 @@ end
     # Explicit n and default n = 5 run 1 warm-up call plus n measured readings.
     let calls = Ref(0)
         f_count = (c,) -> (c[] += 1; nothing)
+        b = min_allocated(1, f_count, calls)
         if Base.JLOptions().code_coverage == 0
-            @test min_allocated(1, f_count, calls) == 0
-        else
-            @test min_allocated(1, f_count, calls) >= 0
+            @test b == 0
         end
         @test calls[] == 2
         calls[] = 0
+        b = min_allocated(3, f_count, calls)
         if Base.JLOptions().code_coverage == 0
-            @test min_allocated(3, f_count, calls) == 0
-        else
-            @test min_allocated(3, f_count, calls) >= 0
+            @test b == 0
         end
         @test calls[] == 4
         calls[] = 0
+        b = min_allocated(f_count, calls)
         if Base.JLOptions().code_coverage == 0
-            @test min_allocated(f_count, calls) == 0
-        else
-            @test min_allocated(f_count, calls) >= 0
+            @test b == 0
         end
         @test calls[] == 6
     end
@@ -484,8 +481,6 @@ end
         b = min_allocated(kw_record, calls, first_val, last_val, 3; n = 7, scale = 2)
         if Base.JLOptions().code_coverage == 0
             @test b == 0
-        else
-            @test b >= 0
         end
         @test calls[] == 6
         @test first_val[] == 13
@@ -497,8 +492,6 @@ end
         b2 = min_allocated(3, kw_record, calls, first_val, last_val, 4; n = 9, scale = 5)
         if Base.JLOptions().code_coverage == 0
             @test b2 == 0
-        else
-            @test b2 >= 0
         end
         @test calls[] == 4
         @test first_val[] == 29
