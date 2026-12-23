@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overlapping signatures has to change, because both methods now belong to one function: for the
   same signature the second definition replaces the first, which is an error while a package
   precompiles, and otherwise the more specific method applies or the call is ambiguous.
+- Allocation tests in `test/arakawa.jl` and `test/poisson_tensors.jl` now measure through
+  `min_allocated` in `test/helpers/allocations.jl` (minimum of 5 warm readings after one warm-up
+  call, rejecting `n < 1` before warm-up) in place of the single-reading `allocations` barrier and
+  the bare `@allocated(zeros(DT, N, N))` call, filtering out stray runtime allocations. Unit tests
+  in `test/poisson_tensors.jl` cover `min_allocated`. No source code changes.
 
 ### Added
 

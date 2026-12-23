@@ -230,11 +230,11 @@ const ARAKAWA_GRIDS = ((3, 3), (5, 4), (6, 7))
             # Coverage instrumentation allocates on every counted line, so under it the assertion
             # does not run rather than being weakened.
             if Base.JLOptions().code_coverage == 0
-                @test allocations(poisson_apply!, Pc, b, û, c) == 0
+                @test min_allocated(poisson_apply!, Pc, b, û, c) == 0
             end
             # a control through the same barrier, on the same arguments: the barrier sees the
             # allocation of the result, so the zero above is not vacuous
-            @test allocations((Pc, b, û, c) -> poisson_apply(b, û, c), Pc, b, û, c) > 0
+            @test min_allocated((Pc, b, û, c) -> poisson_apply(b, û, c), Pc, b, û, c) > 0
         end
     end
 
