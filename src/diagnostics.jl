@@ -8,7 +8,7 @@ Assembled from a **single** evaluation of the field and its derivative rather th
 calling each Hamiltonian in turn. This is called once per time step by [`integrate`](@ref),
 and at the step counts these runs reach it is a third of the total time.
 """
-function invariants end
+invariants
 
 """
     invariant_names(system)

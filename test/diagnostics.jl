@@ -1,4 +1,5 @@
 using GeometricBrackets
+using GeometricBase: GeometricBase
 using LinearAlgebra
 using SimpleSplines: UniformMesh
 using Random
@@ -10,6 +11,10 @@ Random.seed!(0x5c1e9a3b)
     s = SplineSpace(UniformMesh(16, 2π), 3)
     sys = KdVSystem(s)
     u0 = project(s, sin)
+
+    @testset "$(rpad("invariants is the function of GeometricBase",76))" begin
+        @test GeometricBrackets.invariants === GeometricBase.invariants
+    end
 
     @testset "$(rpad("fused invariants agree with the individual Hamiltonians",76))" begin
         û = 0.3 .* randn(16)
