@@ -113,7 +113,7 @@ under an eightfold refinement. The measurement is on the
 
 For discontinuous linear elements the commutator splits into a term inside the cells and a flux
 between them. [Discrete commutators](@ref) tests the two separately, and gives a coupling of the
-cells that satisfies (H) and what it costs in (C).
+cells that satisfies (H) but does not reproduce ``[1, x] = 1`` at the nodes.
 
 ### The index convention
 
