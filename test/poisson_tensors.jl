@@ -380,15 +380,132 @@ end
         # Coverage instrumentation allocates on every counted line, so under it the assertion does
         # not run rather than being weakened.
         if Base.JLOptions().code_coverage == 0
-            @test allocations(getindex, w, 2, 3, 5) == 0
-            @test allocations(getindex, po, 2, 3) == 0
+            @test min_allocated(getindex, w, 2, 3, 5) == 0
+            @test min_allocated(getindex, po, 2, 3) == 0
             # `poisson_apply` builds no matrix: its result, and not an N × N one
-            @test allocations(poisson_apply, w, û, c) < @allocated(zeros(DT, N, N))
+            @test min_allocated(poisson_apply, w, û, c) <
+                  min_allocated(() -> zeros(DT, N, N))
         end
-        # a control through each barrier the readings above use: the barrier sees an allocation, so
-        # those zeros are not vacuous
-        @test allocations(collect, û) > 0
-        @test allocations(fill, one(DT), 2, 3) > 0
-        @test allocations(fill, one(DT), 2, 3, 4) > 0
+        # controls through the same barrier at the arities above: the barrier sees an allocation,
+        # so those zeros are not vacuous
+        @test min_allocated(collect, û) > 0
+        @test min_allocated(fill, one(DT), 2, 3) > 0
+        @test min_allocated(fill, one(DT), 2, 3, 4) > 0
     end
+end
+
+@testset "min_allocated helper" begin
+    # Positive controls: sees real allocations and returns a finite byte count.
+    v = zeros(Float64, 8)
+    b_default = min_allocated(collect, v)
+    @test 0 < b_default < typemax(Int)
+    b_explicit = min_allocated(1, collect, v)
+    @test 0 < b_explicit < typemax(Int)
+
+    # Rejects n < 1 before invoking f (no warm-up call).
+    let calls = Ref(0)
+        f_count = (c,) -> (c[] += 1; nothing)
+        @test_throws r"^ArgumentError: min_allocated requires n >= 1, got 0$" min_allocated(
+            0, f_count, calls)
+        @test calls[] == 0
+        @test_throws r"^ArgumentError: min_allocated requires n >= 1, got -1$" min_allocated(
+            -1, f_count, calls)
+        @test calls[] == 0
+    end
+
+    # Explicit n and default n = 5 run 1 warm-up call plus n measured readings.
+    let calls = Ref(0)
+        f_count = (c,) -> (c[] += 1; nothing)
+        if Base.JLOptions().code_coverage == 0
+            @test min_allocated(1, f_count, calls) == 0
+        else
+            @test min_allocated(1, f_count, calls) >= 0
+        end
+        @test calls[] == 2
+        calls[] = 0
+        if Base.JLOptions().code_coverage == 0
+            @test min_allocated(3, f_count, calls) == 0
+        else
+            @test min_allocated(3, f_count, calls) >= 0
+        end
+        @test calls[] == 4
+        calls[] = 0
+        if Base.JLOptions().code_coverage == 0
+            @test min_allocated(f_count, calls) == 0
+        else
+            @test min_allocated(f_count, calls) >= 0
+        end
+        @test calls[] == 6
+    end
+
+    # Warm-up exclusion (call 1) and spike rejection on every measured reading, including the
+    # final reading n + 1.
+    function spike_on_call(calls::Base.RefValue{Int}, sink::Base.RefValue{Vector{Float64}},
+            spike_at::Int)
+        calls[] += 1
+        if calls[] == spike_at
+            sink[] = Vector{Float64}(undef, 256)
+        end
+        return nothing
+    end
+    let calls = Ref(0), sink = Ref(Float64[])
+        # Warm-up spike with n = 1 (call 1 allocates, call 2 does not).
+        if Base.JLOptions().code_coverage == 0
+            @test min_allocated(1, spike_on_call, calls, sink, 1) == 0
+        else
+            @test min_allocated(1, spike_on_call, calls, sink, 1) < 2048
+        end
+        @test calls[] == 2
+
+        # Spike on each of the 6 calls (1 warm-up + 5 measured, including final reading 6).
+        for spike_at in 1:6
+            calls[] = 0
+            if Base.JLOptions().code_coverage == 0
+                @test min_allocated(spike_on_call, calls, sink, spike_at) == 0
+            else
+                @test min_allocated(spike_on_call, calls, sink, spike_at) < 2048
+            end
+            @test calls[] == 6
+        end
+    end
+
+    # Keyword forwarding, including a keyword named `n` that must not collide with the sample count.
+    function kw_record(calls::Base.RefValue{Int}, first_val::Base.RefValue{Int},
+            last_val::Base.RefValue{Int}, x::Int; n::Int = 0, scale::Int = 1)
+        calls[] += 1
+        val = x * scale + n
+        if calls[] == 1
+            first_val[] = val
+        end
+        last_val[] = val
+        return nothing
+    end
+    let calls = Ref(0), first_val = Ref(0), last_val = Ref(0)
+        b = min_allocated(kw_record, calls, first_val, last_val, 3; n = 7, scale = 2)
+        if Base.JLOptions().code_coverage == 0
+            @test b == 0
+        else
+            @test b >= 0
+        end
+        @test calls[] == 6
+        @test first_val[] == 13
+        @test last_val[] == 13
+
+        calls[] = 0
+        first_val[] = 0
+        last_val[] = 0
+        b2 = min_allocated(3, kw_record, calls, first_val, last_val, 4; n = 9, scale = 5)
+        if Base.JLOptions().code_coverage == 0
+            @test b2 == 0
+        else
+            @test b2 >= 0
+        end
+        @test calls[] == 4
+        @test first_val[] == 29
+        @test last_val[] == 29
+    end
+
+    kw_alloc(; n::Int = 1) = Vector{Float64}(undef, n)
+    @test min_allocated(kw_alloc; n = 64) > min_allocated(kw_alloc; n = 1)
+    @test min_allocated(2, kw_alloc; n = 64) > min_allocated(2, kw_alloc; n = 1)
 end
