@@ -30,6 +30,7 @@ makedocs(;
             "Burgers" => "burgers.md",
             "Vlasov" => "vlasov.md"],
         "Discrete Lie-Poisson brackets" => ["Structure constants" => "liepoisson.md",
+            "Discrete commutators" => "commutators.md",
             "Dirac reduction" => "dirac.md"],
         "Four-brackets" => "fourbrackets.md",
         "Integrators" => "integrators.md",

@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The manual has a page on discrete commutators, in the section "Discrete Lie-Poisson brackets".
+  For discontinuous linear elements on a periodic mesh it shows, in exact arithmetic, that the
+  interior term of the commutator satisfies the Jacobi identity and its sum with a central flux
+  does not. It also gives a family of brackets that couple the cells and satisfy the identity,
+  and states what the family loses in consistency.
 - Add `test/quality/explicit_imports.jl` running `ExplicitImports.test_explicit_imports` on
   `GeometricBrackets` with `no_implicit_imports = false` and an explicit ignore list for
   non-public qualified accesses.

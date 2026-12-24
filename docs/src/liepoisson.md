@@ -111,6 +111,10 @@ violation sits at ``\approx 0.73`` (``P_1``) and ``\approx 0.71`` (``P_2``) and 
 under an eightfold refinement. The measurement is on the
 [Diagnostics](@ref) page.
 
+For discontinuous linear elements the commutator splits into a term inside the cells and a flux
+between them. [Discrete commutators](@ref) tests the two separately, and gives a coupling of the
+cells that satisfies (H) but does not reproduce ``[1, x] = 1`` at the nodes.
+
 ### The index convention
 
 Throughout `src/algebras.jl` a three-tensor `C` holds ``c_{ij}^m`` at `C[m, i, j]`:
