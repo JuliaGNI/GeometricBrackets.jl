@@ -32,6 +32,7 @@ const SCRIPTS = [
     "verify_kdv_miura.jl",
     "verify_kdv_nambu.jl",
     "verify_kdv_bea.jl",
+    "verify_kdv_bea_bound.jl",
     # the Burgers bracket and the discrete Lie-Poisson family around it
     "verify_burgers_jacobi_family.jl",
     "verify_burgers_leibniz.jl",

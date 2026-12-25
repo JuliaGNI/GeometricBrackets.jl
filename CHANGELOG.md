@@ -32,6 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interior term of the commutator satisfies the Jacobi identity and its sum with a central flux
   does not. It also gives a family of brackets that couple the cells and satisfy the identity,
   and states what the family loses in consistency.
+- Add `scripts/verify_kdv_bea_bound.jl` (registered in `scripts/run_all.jl`) evaluating the
+  Hairer–Lubich (1997) Theorem 1 and Reich (1999) Theorem 2 backward-error small parameters on
+  the semi-discrete Galerkin KdV vector field $f_1$ across the plateau table and resolved-run
+  resolutions, with exact two-sided polydisc bounds and $N^3$ scaling checks.
 - Add `test/quality/explicit_imports.jl` running `ExplicitImports.test_explicit_imports` on
   `GeometricBrackets` with `no_implicit_imports = false` and an explicit ignore list for
   non-public qualified accesses.
