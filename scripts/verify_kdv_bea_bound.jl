@@ -56,7 +56,7 @@ const HL_DT_FACTOR = 2 * HL_H0_FACTOR             # dt <= h0/2 <=> HL_DT_FACTOR 
 const REICH_C = 300.0
 const REICH_GAMMA_FACTOR = REICH_C * exp(1)       # gamma = R / (REICH_GAMMA_FACTOR * M) ~ R / (815.5 M)
 
-const RESOLVED(x) = 0.1 * sin(x)
+RESOLVED(x) = 0.1 * sin(x)
 
 "Quadratic tensor norm c2 = max_i sum_{j,k} |B_{ijk}| for f1(u) = L u + B(u, u)."
 function quadratic_inf_norm(s::KdVSys)
@@ -66,7 +66,7 @@ function quadratic_inf_norm(s::KdVSys)
     c2 = 0.0
     for i in 1:s.n
         # B^{(i)}_{jk} = -3 sum_q W_q (P^1 Φ0)_{iq} Φ0_{jq} Φ0_{kq}
-        w = (-3.0) .* W .* vec(A[i, :])
+        w = (-3.0) .* W .* @view(A[i, :])
         Bi = (Φ0 .* transpose(w)) * transpose(Φ0)
         c2 = max(c2, sum(abs, Bi))
     end
@@ -87,13 +87,10 @@ function f1_complex(s::KdVSys, z::AbstractVector)
     return s.P1 * (s.K1 * z .- 3.0 .* (Φ0 * (s.W .* (zh .^ 2))))
 end
 
-"Operator infinity norm max_i sum_j |A_{ij}|."
-op_inf_norm(A::AbstractMatrix) = maximum(sum(abs, A; dims = 2))
-
 """
     polydisc_bounds(s, d; c2 = quadratic_inf_norm(s))
 
-Compute the exact Taylor-bound constants `(c0, c1, c2, Rstar, Mstar, ratio_upper, ratio_lower, rho)`
+Compute the exact Taylor-bound constants `(c0, c1, c2, Rstar, Mstar, ratio_upper, ratio_lower, ρ)`
 for `f1` around `d` in the complex l^inf polydisc:
 - `ratio_lower = c1` is a rigorous lower bound on `inf_{R > 0} M_sup(R) / R`,
 - `ratio_upper = c1 + 2 sqrt(c0 c2)` is achieved at `Rstar = sqrt(c0 / c2)` with
@@ -102,7 +99,7 @@ for `f1` around `d` in the complex l^inf polydisc:
 function polydisc_bounds(s::KdVSys, d; c2 = quadratic_inf_norm(s))
     c0 = maximum(abs, f1(s, d))
     J = Df1(s, d)
-    c1 = op_inf_norm(J)
+    c1 = opnorm(J, Inf)
     ρ = maximum(abs, eigvals(J))
     Rstar = (c0 > 0 && c2 > 0) ? sqrt(c0 / c2) : Inf
     Mstar = isfinite(Rstar) ? (c0 + c1 * Rstar + c2 * Rstar^2) : Inf
@@ -152,7 +149,7 @@ let s = KdVSys(16; p = 3, u0 = RESOLVED), d = s.d0
          for m in 1:s.n, j in 1:s.n, k in 1:s.n]
     B_ref = [0.5 * sum(s.P1[i, m] * T[m, j, k] for m in 1:s.n)
              for i in 1:s.n, j in 1:s.n, k in 1:s.n]
-    c2_ref = maximum(sum(abs, B_ref[i, :, :]) for i in 1:s.n)
+    c2_ref = maximum(sum(abs, @view(B_ref[i, :, :])) for i in 1:s.n)
     e_c2 = abs(b.c2 - c2_ref) / c2_ref
     check("fast quadratic_inf_norm matches full 3D tensor norm", e_c2 < 1e-13,
         @sprintf("%.2e", e_c2))
@@ -273,18 +270,17 @@ end
 println()
 println("  N-scaling at p = 3, u0 = 0.1 sin x (and first-order operator A = Minv S control):")
 const NS_SCALE = (12, 16, 20, 24, 32, 64)
-let c1s = Float64[], adms = Float64[], a_norms = Float64[], ratios_rho = Float64[]
+let c1s = Float64[], adms = Float64[], a_norms = Float64[]
     @printf("  %4s  %10s  %10s  %7s  %10s  %10s  %10s\n",
         "N", "rho", "c1", "c1/rho", "M/R", "dt_adm", "||A||_inf")
     for N in NS_SCALE
         s = KdVSys(N; p = 3, u0 = RESOLVED)
         b = polydisc_bounds(s, s.d0)
-        an = op_inf_norm(s.Minv * s.S)
+        an = opnorm(s.Minv * s.S, Inf)
         dt_adm = 1.0 / (HL_DT_FACTOR * b.ratio_upper)
         push!(c1s, b.c1)
         push!(adms, dt_adm)
         push!(a_norms, an)
-        push!(ratios_rho, b.c1 / b.ρ)
         @printf("  %4d  %10.2f  %10.2f  %7.3f  %10.2f  %10.3e  %10.3f\n",
             N, b.ρ, b.c1, b.c1 / b.ρ, b.ratio_upper, dt_adm, an)
     end
@@ -299,8 +295,8 @@ let c1s = Float64[], adms = Float64[], a_norms = Float64[], ratios_rho = Float64
         abs(sl_A - 1.0) < 0.1, @sprintf("slope %.3f", sl_A))
 
     s64 = KdVSys(64; p = 3, u0 = cosine(2π))
-    l_inf = op_inf_norm(s64.P1 * s64.K1)
-    c1_64 = op_inf_norm(Df1(s64, s64.d0))
+    l_inf = opnorm(s64.P1 * s64.K1, Inf)
+    c1_64 = opnorm(Df1(s64, s64.d0), Inf)
     check("linear third-derivative operator P^1 K^1 dominates c1 (>99% at N=64, cos x)",
         l_inf / c1_64 > 0.99,
         @sprintf("||P^1 K^1||_inf = %.1f vs c1 = %.1f (%.2f%%)", l_inf, c1_64,
