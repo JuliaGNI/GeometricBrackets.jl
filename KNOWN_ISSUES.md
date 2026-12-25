@@ -10,13 +10,7 @@
 - **kind:** missing test
 - **found:** #22
 
-### KI-3 · A redundant `import SparseArrays` in `test/integrators.jl`.
 
-- **location:** `test/integrators.jl`
-- **evidence:** The top-level `import SparseArrays` makes the `import SparseArrays` inside the
-  "mixed formulation" testset redundant.
-- **kind:** dead code
-- **found:** #22
 
 ### KI-4 · Weak mutant coverage in `test/algebras.jl`.
 

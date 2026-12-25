@@ -7,7 +7,6 @@ using LinearAlgebra
 using SimpleSplines: UniformMesh
 using Random
 using Test
-import SparseArrays
 
 Random.seed!(0x5c1e9a3b)
 
