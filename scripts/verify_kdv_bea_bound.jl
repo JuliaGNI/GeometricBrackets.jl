@@ -80,20 +80,14 @@ function eval_Q(s::KdVSys, w::AbstractVector)
     return s.P1 * ((-3.0) .* (Φ0 * (s.W .* (wh .^ 2))))
 end
 
-"Evaluate the complexified vector field f1(z) = P^1 (K1 z - 3 int phi_i z_h^2)."
-function f1_complex(s::KdVSys, z::AbstractVector)
-    Φ0 = basis_values(s.s, 0)
-    zh = transpose(Φ0) * z
-    return s.P1 * (s.K1 * z .- 3.0 .* (Φ0 * (s.W .* (zh .^ 2))))
-end
-
 """
     polydisc_bounds(s, d; c2 = quadratic_inf_norm(s))
 
 Compute the exact Taylor-bound constants `(c0, c1, c2, Rstar, Mstar, ratio_upper, ratio_lower, ρ)`
 for `f1` around `d` in the complex l^inf polydisc:
 - `ratio_lower = c1` is a rigorous lower bound on `inf_{R > 0} M_sup(R) / R`,
-- `ratio_upper = c1 + 2 sqrt(c0 c2)` is achieved at `Rstar = sqrt(c0 / c2)` with
+- `ratio_upper = c1 + 2 sqrt(c0 c2)` is achieved at `Rstar = sqrt(c0 / c2)` (approached as
+  `R -> 0+` when `c0 == 0` and `c2 > 0`, and as `R -> Inf` when `c2 == 0`), with
   `Mstar = M_tri(Rstar) = c0 + c1 Rstar + c2 Rstar^2`.
 """
 function polydisc_bounds(s::KdVSys, d; c2 = quadratic_inf_norm(s))
@@ -101,7 +95,7 @@ function polydisc_bounds(s::KdVSys, d; c2 = quadratic_inf_norm(s))
     J = Df1(s, d)
     c1 = opnorm(J, Inf)
     ρ = maximum(abs, eigvals(J))
-    Rstar = (c0 > 0 && c2 > 0) ? sqrt(c0 / c2) : Inf
+    Rstar = c2 > 0 ? sqrt(c0 / c2) : Inf
     Mstar = isfinite(Rstar) ? (c0 + c1 * Rstar + c2 * Rstar^2) : Inf
     ratio_upper = c1 + 2 * sqrt(c0 * c2)
     return (; c0, c1, c2, Rstar, Mstar, ratio_upper, ratio_lower = c1, ρ)
@@ -137,7 +131,7 @@ let s = KdVSys(16; p = 3, u0 = RESOLVED), d = s.d0
 
     # Check exact complex Taylor expansion f1(d + w) = f1(d) + Df1(d) w + Q(w, w)
     w = (randn(rng, s.n) .+ im .* randn(rng, s.n)) .* 0.25
-    lhs = f1_complex(s, ComplexF64.(d) .+ w)
+    lhs = f1(s, ComplexF64.(d) .+ w)
     rhs = ComplexF64.(f1(s, d)) .+ Df1(s, d) * w .+ eval_Q(s, w)
     e_taylor = maximum(abs, lhs .- rhs) / maximum(abs, lhs)
     check("complexified f1(d + w) matches exact quadratic expansion to roundoff",
@@ -160,7 +154,7 @@ let s = KdVSys(16; p = 3, u0 = RESOLVED), d = s.d0
     for _ in 1:200
         θ = 2π .* rand(rng, s.n)
         ws = R .* cis.(θ)
-        max_sample = max(max_sample, maximum(abs, f1_complex(s, ComplexF64.(d) .+ ws)))
+        max_sample = max(max_sample, maximum(abs, f1(s, ComplexF64.(d) .+ ws)))
     end
     # Extremal sign vector for the maximizing row of Df1(d)
     J = Df1(s, d)
@@ -168,8 +162,8 @@ let s = KdVSys(16; p = 3, u0 = RESOLVED), d = s.d0
     imax = argmax(row_sums)
     w_ext = [J[imax, j] >= 0 ? R : -R for j in 1:s.n]
     m_ext = max(
-        maximum(abs, f1_complex(s, ComplexF64.(d) .+ w_ext)),
-        maximum(abs, f1_complex(s, ComplexF64.(d) .- w_ext))
+        maximum(abs, f1(s, ComplexF64.(d) .+ w_ext)),
+        maximum(abs, f1(s, ComplexF64.(d) .- w_ext))
     )
     check("every sampled polydisc point satisfies ||f1(d+w)||_inf <= M_tri(R*)",
         max(max_sample, m_ext) <= b.Mstar * (1 + 1e-12),
@@ -180,18 +174,48 @@ let s = KdVSys(16; p = 3, u0 = RESOLVED), d = s.d0
 end
 
 # --------------------------------------------------------------------------
-header("2. negative control: linear scalar ODE y' = i omega y")
+header("2. negative controls: linear ODE y' = i omega y and KdV polydisc_bounds")
 
-let ω = 100.0
-    dt_crit = 1.0 / (HL_DT_FACTOR * ω)
-    dt_pass = 0.5 * dt_crit
-    dt_fail = 2.0 * dt_crit
-    check("linear control: dt < 1/(91.3 omega) satisfies the Hairer-Lubich hypothesis",
-        HL_DT_FACTOR * dt_pass * ω <= 1.0,
-        @sprintf("91.3 dt M/R = %.3f", HL_DT_FACTOR * dt_pass * ω))
-    check("linear control (expected fail): dt > 1/(91.3 omega) violates the hypothesis",
-        HL_DT_FACTOR * dt_fail * ω > 1.0,
-        @sprintf("91.3 dt M/R = %.3f", HL_DT_FACTOR * dt_fail * ω))
+let ω = 100.0, R = 1.0
+    # Independent fixed step sizes straddling the Hairer-Lubich threshold 1/(4 e^2 nu omega) ~ 1.095e-4.
+    # Implicit midpoint on y' = i omega y is A-stable/unitary for all dt > 0; failure at dt_fail
+    # means violation of the sufficient Hairer-Lubich hypothesis dt <= h0/2, not numerical instability.
+    f_lin(z) = im * ω * z
+    M_lin = maximum(abs(f_lin(R * cis(θ))) for θ in range(0, 2π; length = 65))
+    ratio_lin = M_lin / R
+    dt_pass = 1.0e-4
+    dt_fail = 1.5e-4
+    check(
+        "linear ODE control: fixed dt=1.0e-4 satisfies Hairer-Lubich hypothesis dt <= h0/2",
+        HL_DT_FACTOR * dt_pass * ratio_lin <= 1.0,
+        @sprintf("4 e^2 nu dt M/R = %.3f", HL_DT_FACTOR * dt_pass * ratio_lin))
+    check(
+        "linear ODE control (sufficient hypothesis fails, not stability): fixed dt=1.5e-4 exceeds h0/2",
+        HL_DT_FACTOR * dt_fail * ratio_lin > 1.0,
+        @sprintf("4 e^2 nu dt M/R = %.3f", HL_DT_FACTOR * dt_fail * ratio_lin))
+
+    # Exercise polydisc_bounds on KdVSys(12; p = 2) with independent step sizes straddling dt_adm ~ 7.82e-5
+    s12 = KdVSys(12; p = 2, u0 = RESOLVED)
+    b12 = polydisc_bounds(s12, s12.d0)
+    dt_kdv_pass = 5.0e-5
+    dt_kdv_fail = 1.2e-4
+    check(
+        "KdV polydisc_bounds control: fixed dt=5.0e-5 satisfies sufficient hypothesis dt <= h0/2",
+        HL_DT_FACTOR * dt_kdv_pass * b12.ratio_upper <= 1.0,
+        @sprintf("4 e^2 nu dt (M/R)_upper = %.3f",
+            HL_DT_FACTOR * dt_kdv_pass * b12.ratio_upper))
+    check(
+        "KdV polydisc_bounds control (sufficient hypothesis fails): fixed dt=1.2e-4 exceeds h0/2 for every R > 0",
+        HL_DT_FACTOR * dt_kdv_fail * b12.ratio_lower > 1.0,
+        @sprintf("4 e^2 nu dt c1 = %.3f", HL_DT_FACTOR * dt_kdv_fail * b12.ratio_lower))
+
+    # Equilibrium d = 0 (c0 = 0, c2 > 0): inf_{R > 0} (c1 + c2 R) = c1 is approached as R -> 0+
+    b0 = polydisc_bounds(s12, zeros(s12.n); c2 = b12.c2)
+    check(
+        "KdV equilibrium control: c0 == 0 gives Rstar == 0, Mstar == 0, ratio_upper == c1",
+        b0.c0 == 0.0 && b0.Rstar == 0.0 && b0.Mstar == 0.0 && b0.ratio_upper == b0.c1,
+        @sprintf("c0=%.1e, Rstar=%.1e, Mstar=%.1e, ratio_upper=%.2f, c1=%.2f",
+            b0.c0, b0.Rstar, b0.Mstar, b0.ratio_upper, b0.c1))
 end
 
 # --------------------------------------------------------------------------
@@ -295,12 +319,16 @@ let c1s = Float64[], adms = Float64[], a_norms = Float64[]
         abs(sl_A - 1.0) < 0.1, @sprintf("slope %.3f", sl_A))
 
     s64 = KdVSys(64; p = 3, u0 = cosine(2π))
-    l_inf = opnorm(s64.P1 * s64.K1, Inf)
-    c1_64 = opnorm(Df1(s64, s64.d0), Inf)
-    check("linear third-derivative operator P^1 K^1 dominates c1 (>99% at N=64, cos x)",
-        l_inf / c1_64 > 0.99,
-        @sprintf("||P^1 K^1||_inf = %.1f vs c1 = %.1f (%.2f%%)", l_inf, c1_64,
-            100 * l_inf / c1_64))
+    L64 = s64.P1 * s64.K1
+    J64 = Df1(s64, s64.d0)
+    l_inf = opnorm(L64, Inf)
+    c1_64 = opnorm(J64, Inf)
+    nl_rel = opnorm(J64 - L64, Inf) / l_inf
+    check(
+        "linear third-derivative operator P^1 K^1 dominates Df1 (nonlinear part <1% at N=64, cos x)",
+        nl_rel < 0.01,
+        @sprintf("||Df1 - P^1 K^1||_inf / ||P^1 K^1||_inf = %.2f%% (||L||_inf = %.1f, c1 = %.1f)",
+            100 * nl_rel, l_inf, c1_64))
 end
 
 # --------------------------------------------------------------------------
@@ -310,23 +338,37 @@ let s = KdVSys(16; p = 3, u0 = RESOLVED)
     c2 = quadratic_inf_norm(s)
     b0 = polydisc_bounds(s, s.d0; c2)
     d = copy(s.d0)
-    worst_upper = b0.ratio_upper
-    worst_lower = b0.ratio_lower
+    min_upper = b0.ratio_upper
+    max_upper = b0.ratio_upper
+    min_lower = b0.ratio_lower
+    max_lower = b0.ratio_lower
+    max_rel_dev_upper = 0.0
+    max_rel_dev_lower = 0.0
     for k in 1:500
         d = midpoint(s, d, 2e-4, 1)[1]
         if k % 25 == 0
             bk = polydisc_bounds(s, d; c2)
-            worst_upper = max(worst_upper, bk.ratio_upper)
-            worst_lower = max(worst_lower, bk.ratio_lower)
+            min_upper = min(min_upper, bk.ratio_upper)
+            max_upper = max(max_upper, bk.ratio_upper)
+            min_lower = min(min_lower, bk.ratio_lower)
+            max_lower = max(max_lower, bk.ratio_lower)
+            max_rel_dev_upper = max(max_rel_dev_upper,
+                abs(bk.ratio_upper - b0.ratio_upper) / b0.ratio_upper)
+            max_rel_dev_lower = max(max_rel_dev_lower,
+                abs(bk.ratio_lower - b0.ratio_lower) / b0.ratio_lower)
         end
     end
+    max_rel_dev = max(max_rel_dev_upper, max_rel_dev_lower)
     @printf("  N=16, p=3, u0=0.1 sin x over t <= 0.1 (500 steps at dt=2e-4):\n")
-    @printf("    t = 0:   M/R in [%.2f, %.2f]\n", b0.ratio_lower, b0.ratio_upper)
-    @printf("    max_t:   M/R in [%.2f, %.2f]   (relative drift %.2e)\n",
-        worst_lower, worst_upper, (worst_upper - b0.ratio_upper) / b0.ratio_upper)
-    check("along the trajectory, M/R stays within 5% of its t = 0 value",
-        abs(worst_upper - b0.ratio_upper) / b0.ratio_upper < 0.05,
-        @sprintf("t=0 %.2f, max %.2f", b0.ratio_upper, worst_upper))
+    @printf("    t = 0:        M/R in [%.2f, %.2f]\n", b0.ratio_lower, b0.ratio_upper)
+    @printf("    lower range:  [%.2f, %.2f]   (max |rel dev| %.2e)\n",
+        min_lower, max_lower, max_rel_dev_lower)
+    @printf("    upper range:  [%.2f, %.2f]   (max |rel dev| %.2e)\n",
+        min_upper, max_upper, max_rel_dev_upper)
+    check("along the trajectory, M/R bounds stay within 5% of their t = 0 values",
+        max_rel_dev < 0.05,
+        @sprintf("max |rel dev| %.2e (upper [%.2f, %.2f], lower [%.2f, %.2f])",
+            max_rel_dev, min_upper, max_upper, min_lower, max_lower))
 end
 
 summary("verify_kdv_bea_bound.jl")
