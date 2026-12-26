@@ -13,6 +13,16 @@ end
 Base.:-(x::Float64, y::_OpaqueReal) = _OpaqueReal(x - y.val)
 Base.abs(x::_OpaqueReal) = abs(x.val)
 
+# Minimal `Real` subtype whose `L \ r` throws a chosen exception, exercising the
+# `SingularException` and `LAPACKException` catch branches of `miura_invert`.
+struct _SolveThrowsReal{E <: Exception} <: Real
+    val::Float64
+    err::E
+end
+Base.:-(x::Float64, y::_SolveThrowsReal) = _SolveThrowsReal(x - y.val, y.err)
+Base.abs(x::_SolveThrowsReal) = abs(x.val)
+Base.:\(::Matrix{Float64}, r::Vector{<:_SolveThrowsReal}) = throw(first(r).err)
+
 @testset "$(rpad("Miura Tests",80))" begin
     @testset "$(rpad("the mass identity int u_h = -int v_h^2 is EXACT",76))" begin
         # Pairing û = M_h(v̂) with the partition of unity gives this to the last bit, and it
@@ -118,11 +128,16 @@ Base.abs(x::_OpaqueReal) = abs(x.val)
         @test sign(dot(basis_integrals(s), v̂)) == -sign(dot(basis_integrals(s), w))
     end
 
-    @testset "$(rpad("miura_invert propagates unexpected exceptions",76))" begin
+    @testset "$(rpad("miura_invert catches singular/LAPACK errors and propagates others",76))" begin
         s = SplineSpace(UniformMesh(20, 2π), 3)
         û = project(s, x -> -0.6 + sin(x) + 0.4cos(2x))
         λ = miura_lambda(s, û)
         @test miura_invert(s, û; λ = λ) !== nothing
+        @test miura_invert(
+            s, _SolveThrowsReal.(û, Ref(LinearAlgebra.SingularException(1)));
+            λ = λ) === nothing
+        @test miura_invert(s, _SolveThrowsReal.(û, Ref(LinearAlgebra.LAPACKException(1)));
+            λ = λ) === nothing
         @test_throws r"^MethodError: " miura_invert(s, _OpaqueReal.(û); λ = λ)
     end
 
