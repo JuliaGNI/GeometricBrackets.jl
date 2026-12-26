@@ -5,16 +5,8 @@ using Test
 
 include("../helpers/meshes.jl")
 
-# Minimal `Real` subtype supporting residual formation and norm, so `miura_invert` reaches
-# `L \ r` and raises a `MethodError` inside the linear solve.
-struct _OpaqueReal <: Real
-    val::Float64
-end
-Base.:-(x::Float64, y::_OpaqueReal) = _OpaqueReal(x - y.val)
-Base.abs(x::_OpaqueReal) = abs(x.val)
-
-# Minimal `Real` subtype whose `L \ r` throws a chosen exception, exercising the
-# `SingularException` and `LAPACKException` catch branches of `miura_invert`.
+# Minimal `Real` subtype whose `L \ r` throws a chosen exception, exercising both the
+# `SingularException`/`LAPACKException` catch branches and propagation in `miura_invert`.
 struct _SolveThrowsReal{E <: Exception} <: Real
     val::Float64
     err::E
@@ -138,7 +130,9 @@ Base.:\(::Matrix{Float64}, r::Vector{<:_SolveThrowsReal}) = throw(first(r).err)
             λ = λ) === nothing
         @test miura_invert(s, _SolveThrowsReal.(û, Ref(LinearAlgebra.LAPACKException(1)));
             λ = λ) === nothing
-        @test_throws r"^MethodError: " miura_invert(s, _OpaqueReal.(û); λ = λ)
+        @test_throws ErrorException("unexpected solve failure") miura_invert(
+            s, _SolveThrowsReal.(û, Ref(ErrorException("unexpected solve failure")));
+            λ = λ)
     end
 
     @testset "$(rpad("none of the standard examples has a preimage",76))" begin
