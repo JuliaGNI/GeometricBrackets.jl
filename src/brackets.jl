@@ -923,8 +923,10 @@ function miura_invert(s::DiscreteSpace{T}, û::AbstractVector;
         local Δ
         try
             Δ = L \ r
-        catch
-            return nothing
+        catch e
+            e isa Union{LinearAlgebra.SingularException, LinearAlgebra.LAPACKException} &&
+                return nothing
+            rethrow()
         end
         v = v .- Δ
         all(isfinite, v) || return nothing
