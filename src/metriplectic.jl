@@ -24,7 +24,7 @@ forming `R`.
 
 Building `R` explicitly costs ``O(n^4)`` and is not how the bracket should be evaluated. It
 exists so that the closed form can be checked against the definition it is supposed to
-implement, which is what `test/metriplectic_tests.jl` does; and because the symmetries of
+implement, which is what `test/metriplectic.jl` does; and because the symmetries of
 `R` — antisymmetry in ``i \leftrightarrow j``, in ``k \leftrightarrow l``, and symmetry
 under exchanging the pairs — are properties of the array rather than of the contraction, so
 they can only be inspected here.

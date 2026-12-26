@@ -5,6 +5,14 @@ using Test
 
 include("../helpers/meshes.jl")
 
+# Minimal `Real` subtype supporting residual formation and norm, so `miura_invert` reaches
+# `L \ r` and raises a `MethodError` inside the linear solve.
+struct _OpaqueReal <: Real
+    val::Float64
+end
+Base.:-(x::Float64, y::_OpaqueReal) = _OpaqueReal(x - y.val)
+Base.abs(x::_OpaqueReal) = abs(x.val)
+
 @testset "$(rpad("Miura Tests",80))" begin
     @testset "$(rpad("the mass identity int u_h = -int v_h^2 is EXACT",76))" begin
         # Pairing û = M_h(v̂) with the partition of unity gives this to the last bit, and it
@@ -108,6 +116,14 @@ include("../helpers/meshes.jl")
         @test w !== nothing
         @test miura_map(s, w) ≈ û atol = 1e-12
         @test sign(dot(basis_integrals(s), v̂)) == -sign(dot(basis_integrals(s), w))
+    end
+
+    @testset "$(rpad("miura_invert propagates unexpected exceptions",76))" begin
+        s = SplineSpace(UniformMesh(20, 2π), 3)
+        û = project(s, x -> -0.6 + sin(x) + 0.4cos(2x))
+        λ = miura_lambda(s, û)
+        @test miura_invert(s, û; λ = λ) !== nothing
+        @test_throws r"^MethodError: " miura_invert(s, _OpaqueReal.(û); λ = λ)
     end
 
     @testset "$(rpad("none of the standard examples has a preimage",76))" begin

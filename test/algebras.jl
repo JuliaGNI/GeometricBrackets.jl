@@ -67,6 +67,11 @@ using Test
             @test all(-tr(basis[i] * basis[j]) // 2 == (i == j)
             for i in eachindex(basis),
             j in eachindex(basis))
+            # C holds the commutator structure constants: [e_i, e_j] = Σ_m C[m, i, j] e_m
+            @test is_antisymmetric_c(C)
+            @test all(basis[i] * basis[j] - basis[j] * basis[i] ==
+                      sum(C[m, i, j] * basis[m] for m in eachindex(basis))
+            for i in eachindex(basis), j in eachindex(basis))
         end
     end
 

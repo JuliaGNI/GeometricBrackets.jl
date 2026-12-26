@@ -11,6 +11,16 @@ import SparseArrays
 
 Random.seed!(0x5c1e9a3b)
 
+# Nonlinear ODE `u' = -r .* u.^2` with exact solution `u(t) = u0 ./ (1 .+ r .* u0 .* t)`.
+struct _QuadraticODEFlow{ST <: DiscreteSpace{Float64}} <: AbstractFlow{Float64}
+    space::ST
+    rates::Vector{Float64}
+end
+GeometricBrackets.space(f::_QuadraticODEFlow) = f.space
+function GeometricBrackets.vectorfield(f::_QuadraticODEFlow, u::AbstractVector)
+    -(f.rates .* u .^ 2)
+end
+
 @testset "$(rpad("Integrator Tests",80))" begin
     s = SplineSpace(UniformMesh(20, 2π), 3)
     sys = KdVSystem(s)
@@ -27,6 +37,28 @@ Random.seed!(0x5c1e9a3b)
                 @test û != u0
             end
         end
+    end
+
+    @testset "$(rpad("RungeKutta4 converges at fourth order",76))" begin
+        rates = [1.5, 2.3]
+        flow = _QuadraticODEFlow(s, rates)
+        y0 = [1.2, 0.7]
+        T = 0.5
+        y_exact = y0 ./ (1 .+ rates .* y0 .* T)
+
+        ns = (16, 32, 64)
+        errs = map(ns) do n
+            integ = Integrator(flow, RungeKutta4(), T / n)
+            y = copy(y0)
+            for _ in 1:n
+                integrate_step!(y, integ)
+            end
+            maximum(abs, y .- y_exact)
+        end
+        @test all(errs[i + 1] < errs[i] for i in 1:(length(errs) - 1))
+        orders = [log2(errs[i] / errs[i + 1]) for i in 1:(length(errs) - 1)]
+        @test all(3.85 .< orders .< 4.15)
+        @test 3.9 < last(orders) < 4.1
     end
 
     @testset "$(rpad("implicit midpoint reduces to the fixed point it defines",76))" begin
@@ -228,7 +260,6 @@ Random.seed!(0x5c1e9a3b)
     end
 
     @testset "$(rpad("the mixed formulation keeps its Jacobian sparse",76))" begin
-        import SparseArrays
         # The Jacobian buffer and the factor are fields of the state of the first `Newton` of
         # the default `Fallback`; GeometricSolvers has no accessor for either.
         newton_state(integ) = integ.solver.state.states[1]
