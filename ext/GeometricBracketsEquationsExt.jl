@@ -1,10 +1,10 @@
 module GeometricBracketsEquationsExt
 
 using GeometricBrackets:
-                         ConstantBracket, DiscreteBracket, DiscreteHamiltonian,
+                         Arakawa, ConstantBracket, DiscreteBracket, DiscreteHamiltonian,
                          DoubleBracket,
                          GaugedCasimir, HamiltonianFlow, KdVHamiltonian3, MetricBracket,
-                         MetriplecticFlow, ProjectorBracket,
+                         MetriplecticFlow, MiuraBracket, PoissonTensor, ProjectorBracket,
                          bracket_directional, entropy, entropy_gradient, entropy_hessian,
                          gradient, hamiltonian, hessian, jacobian, metric_apply,
                          metric_directional,
@@ -138,8 +138,36 @@ function _directional_callback(dir_fn::F, op) where {F}
     end
 end
 
+function _zero_directional_callback()
+    function (out, t, q, g, dq, params)
+        fill!(out, zero(eltype(out)))
+        return out
+    end
+end
+
+function _poisson_directional_callback(::Union{ConstantBracket, MiuraBracket})
+    _zero_directional_callback()
+end
+
+function _poisson_directional_callback(b::Union{Arakawa, PoissonTensor})
+    function (out, t, q, g, dq, params)
+        if _might_alias(out, dq) || _might_alias(out, g)
+            out .= poisson_apply(b, dq, g)
+        else
+            poisson_apply!(out, b, dq, g)
+        end
+        return out
+    end
+end
+
 function _poisson_directional_callback(b::DiscreteBracket)
     _directional_callback(bracket_directional, b)
+end
+
+function _metric_directional_callback(
+        ::Union{DoubleBracket{<:Any, <:Any, <:AbstractVector},
+        ProjectorBracket{<:Any, <:Any, <:AbstractVector}})
+    _zero_directional_callback()
 end
 
 function _metric_directional_callback(m::MetricBracket)

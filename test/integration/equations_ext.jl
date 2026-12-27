@@ -14,6 +14,8 @@ using Random
 using SimpleSplines: UniformMesh
 using Test
 
+include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
+
 function parse_toml_sections(path::AbstractString)
     sections = Dict{String, Dict{String, String}}()
     current = ""
@@ -656,14 +658,81 @@ end
         @test equ_a.poisson(out_vg, t, q, g_v, p_a) === out_vg
         @test out_vg ≈ ref_P atol = 16 * eps(Float64) * max(1.0, maximum(abs, ref_P))
 
-        # Arakawa poisson_directional with out === dq
+        # Arakawa poisson_directional with out === q, out === g, out === dq, StateVariable, and overlapping SubArray views
         ref_pdir_a = similar(q)
         equ_a.poisson_directional(ref_pdir_a, t, q, g, dq, p_a)
         @test maximum(abs, ref_pdir_a) > 1e-4
-        dq_buf = copy(dq)
-        @test equ_a.poisson_directional(dq_buf, t, q, g, dq_buf, p_a) === dq_buf
-        @test dq_buf ≈ ref_pdir_a atol = 16 * eps(Float64) *
-                                         max(1.0, maximum(abs, ref_pdir_a))
+
+        for which in (:q, :g, :dq)
+            qb, gb, dqb = copy(q), copy(g), copy(dq)
+            out_b = which === :q ? qb : (which === :g ? gb : dqb)
+            @test equ_a.poisson_directional(out_b, t, qb, gb, dqb, p_a) === out_b
+            @test out_b ≈ ref_pdir_a atol = 16 * eps(Float64) *
+                                            max(1.0, maximum(abs, ref_pdir_a))
+        end
+
+        dq_shared_a = copy(dq)
+        sv_dq_a = StateVariable(dq_shared_a)
+        @test equ_a.poisson_directional(sv_dq_a, t, q, g, dq_shared_a, p_a) === sv_dq_a
+        @test parent(sv_dq_a) ≈ ref_pdir_a atol = 16 * eps(Float64) *
+                                                  max(1.0, maximum(abs, ref_pdir_a))
+
+        g_shared_a = copy(g)
+        sv_g_a = StateVariable(g_shared_a)
+        @test equ_a.poisson_directional(sv_g_a, t, q, g_shared_a, dq, p_a) === sv_g_a
+        @test parent(sv_g_a) ≈ ref_pdir_a atol = 16 * eps(Float64) *
+                                                 max(1.0, maximum(abs, ref_pdir_a))
+
+        big_adq = vcat(dq, zeros(4))
+        out_adqv = view(big_adq, 5:20)
+        dq_av = view(big_adq, 1:16)
+        @test equ_a.poisson_directional(out_adqv, t, q, g, dq_av, p_a) === out_adqv
+        @test out_adqv ≈ ref_pdir_a atol = 16 * eps(Float64) *
+                                           max(1.0, maximum(abs, ref_pdir_a))
+
+        big_ag2 = vcat(g, zeros(4))
+        out_agv2 = view(big_ag2, 5:20)
+        g_av2 = view(big_ag2, 1:16)
+        @test equ_a.poisson_directional(out_agv2, t, q, g_av2, dq, p_a) === out_agv2
+        @test out_agv2 ≈ ref_pdir_a atol = 16 * eps(Float64) *
+                                           max(1.0, maximum(abs, ref_pdir_a))
+
+        # PoissonTensor poisson_directional aliasing and non-antisymmetric dense tensor parity
+        pt_a = PoissonTensor(Float64, 4, 4, arak)
+        prob_pt = PoissonODEProblem(HamiltonianFlow(s16, pt_a, H16), (0.0, 1.0), 0.05, q)
+        equ_pt = equation(prob_pt)
+        p_pt = parameters(prob_pt)
+        ref_pdir_pt = similar(q)
+        equ_pt.poisson_directional(ref_pdir_pt, t, q, g, dq, p_pt)
+        @test maximum(abs, ref_pdir_pt) > 1e-4
+
+        for which in (:q, :g, :dq)
+            qb, gb, dqb = copy(q), copy(g), copy(dq)
+            out_b = which === :q ? qb : (which === :g ? gb : dqb)
+            @test equ_pt.poisson_directional(out_b, t, qb, gb, dqb, p_pt) === out_b
+            @test out_b ≈ ref_pdir_pt atol = 16 * eps(Float64) *
+                                             max(1.0, maximum(abs, ref_pdir_pt))
+        end
+
+        dq_shared_pt = copy(dq)
+        sv_dq_pt = StateVariable(dq_shared_pt)
+        @test equ_pt.poisson_directional(sv_dq_pt, t, q, g, dq_shared_pt, p_pt) === sv_dq_pt
+        @test parent(sv_dq_pt) ≈ ref_pdir_pt atol = 16 * eps(Float64) *
+                                                    max(1.0, maximum(abs, ref_pdir_pt))
+
+        s5 = SplineSpace(UniformMesh(5, 2π), 2)
+        T5 = reshape(random_vector(rng, Float64, 125), 5, 5, 5)
+        pt5 = PoissonTensor(T5)
+        q5 = random_vector(rng, Float64, 5)
+        g5 = random_vector(rng, Float64, 5)
+        dq5 = random_vector(rng, Float64, 5)
+        prob_pt5 = PoissonODEProblem(
+            HamiltonianFlow(s5, pt5, QuadraticHamiltonian(Matrix(mass_matrix(s5)))),
+            (0.0, 1.0), 0.05, q5)
+        out5 = similar(q5)
+        equation(prob_pt5).poisson_directional(out5, t, q5, g5, dq5, parameters(prob_pt5))
+        ref5 = bracket_directional(pt5, q5, g5) * dq5
+        @test out5 ≈ ref5 atol = 16 * eps(Float64) * max(1.0, maximum(abs, ref5))
 
         # ∇H, v, poisson_directional aliased on AffineBracket (nonzero directional derivative)
         kdv = kdv12
@@ -698,13 +767,19 @@ end
                                           max(1.0, maximum(abs, ref_pdir))
         end
 
-        # Partially overlapping SubArray views on poisson_directional (out overlaps dq)
+        # Partially overlapping SubArray views and StateVariable on poisson_directional (out overlaps dq)
         big_pd = vcat(dq12, zeros(4))
         out_pdv = view(big_pd, 5:16)
         dq_pdv = view(big_pd, 1:12)
         @test equ_k.poisson_directional(out_pdv, t, q12, g12, dq_pdv, p_k) === out_pdv
         @test out_pdv ≈ ref_pdir atol = 16 * eps(Float64) *
                                         max(1.0, maximum(abs, ref_pdir))
+
+        dq_shared_k = copy(dq12)
+        sv_dq_k = StateVariable(dq_shared_k)
+        @test equ_k.poisson_directional(sv_dq_k, t, q12, g12, dq_shared_k, p_k) === sv_dq_k
+        @test parent(sv_dq_k) ≈ ref_pdir atol = 16 * eps(Float64) *
+                                                max(1.0, maximum(abs, ref_pdir))
 
         # MetriplecticFlow (matrix-h ProjectorBracket -> nonzero metric_directional)
         flow_m = MetriplecticFlow(
@@ -747,13 +822,108 @@ end
                                           max(1.0, maximum(abs, ref_mdir))
         end
 
-        # Partially overlapping SubArray views on metric_directional (out overlaps dq)
+        # Partially overlapping SubArray views and StateVariable on metric_directional (out overlaps dq)
         big_md = vcat(dq12, zeros(4))
         out_mdv = view(big_md, 5:16)
         dq_mdv = view(big_md, 1:12)
         @test equ_m.metric_directional(out_mdv, t, q12, g12, dq_mdv, p_m) === out_mdv
         @test out_mdv ≈ ref_mdir atol = 16 * eps(Float64) *
                                         max(1.0, maximum(abs, ref_mdir))
+
+        dq_shared_m = copy(dq12)
+        sv_dq_m = StateVariable(dq_shared_m)
+        @test equ_m.metric_directional(sv_dq_m, t, q12, g12, dq_shared_m, p_m) === sv_dq_m
+        @test parent(sv_dq_m) ≈ ref_mdir atol = 16 * eps(Float64) *
+                                                max(1.0, maximum(abs, ref_mdir))
+
+        # Constant/zero directional callbacks overwrite pre-filled buffers including StateVariable
+        prob_c1 = PoissonODEProblem(kdv.flow1, (0.0, 1.0), 0.05, q12)
+        out_c1 = fill(7.5, N12)
+        @test equation(prob_c1).poisson_directional(
+            out_c1, t, q12, g12, dq12, parameters(prob_c1)) === out_c1
+        @test all(iszero, out_c1)
+
+        sv_c1 = StateVariable(fill(-3.2, N12))
+        @test equation(prob_c1).poisson_directional(
+            sv_c1, t, q12, g12, dq12, parameters(prob_c1)) === sv_c1
+        @test all(iszero, parent(sv_c1))
+
+        φ12_z = project(s12, x -> sin(x) + 0.4 * cos(2x))
+        prob_mp_z = MetriplecticODEProblem(
+            MetriplecticFlow(s12, ProjectorBracket(s12, φ12_z), H12_quad, S12_quad),
+            (0.0, 1.0), 0.05, q12)
+        sv_mz = StateVariable(fill(4.1, N12))
+        @test equation(prob_mp_z).metric_directional(
+            sv_mz, t, q12, g12, dq12, parameters(prob_mp_z)) === sv_mz
+        @test all(iszero, parent(sv_mz))
+    end
+
+    @testset "$(rpad("Directional callback allocation bounds (linear and constant brackets)", 76))" begin
+        if Base.JLOptions().check_bounds == 0 # skipped where a run forces --check-bounds=yes
+            # Positive control: min_allocated observes real allocations
+            @test min_allocated(Vector{Float64}, undef, 8) > 0
+
+            s64 = SplineSpace(UniformMesh(64, 2π), 3)
+            H64 = QuadraticHamiltonian(Matrix(mass_matrix(s64)))
+            q64 = 0.35 .* random_vector(rng, Float64, 64)
+            g64 = 0.65 .* random_vector(rng, Float64, 64)
+            dq64 = 0.45 .* random_vector(rng, Float64, 64)
+            out64 = similar(q64)
+            t = 0.25
+
+            # State-linear brackets avoid O(N^3) poisson_derivative allocation (2.1 MiB at N = 64)
+            arak8 = Arakawa(8, 8, 0.7, 1.3)
+            p_arak8 = PoissonODEProblem(
+                HamiltonianFlow(s64, arak8, H64), (0.0, 1.0), 0.05, q64)
+            @test min_allocated(equation(p_arak8).poisson_directional,
+                out64, t, q64, g64, dq64, parameters(p_arak8)) <= 64
+
+            pt8 = PoissonTensor(Float64, 8, 8, arak8)
+            p_pt8 = PoissonODEProblem(
+                HamiltonianFlow(s64, pt8, H64), (0.0, 1.0), 0.05, q64)
+            @test min_allocated(equation(p_pt8).poisson_directional,
+                out64, t, q64, g64, dq64, parameters(p_pt8)) < 2048
+
+            # Constant Poisson and metric brackets avoid O(N^2) zero-matrix allocation
+            p_const64 = PoissonODEProblem(
+                HamiltonianFlow(s64, kdv_bracket_1(s64), H64), (0.0, 1.0), 0.05, q64)
+            @test min_allocated(equation(p_const64).poisson_directional,
+                out64, t, q64, g64, dq64, parameters(p_const64)) <= 64
+
+            q12 = 0.35 .* random_vector(rng, Float64, N12)
+            g12 = 0.65 .* random_vector(rng, Float64, N12)
+            dq12 = 0.45 .* random_vector(rng, Float64, N12)
+            out12 = similar(q12)
+            v_miura = project(s12, miura_initial_v(2π))
+            p_miura = PoissonODEProblem(
+                HamiltonianFlow(s12, kdv_miura_bracket(s12, v_miura), kdv12.H2),
+                (0.0, 1.0), 0.05, q12)
+            @test min_allocated(equation(p_miura).poisson_directional,
+                out12, t, q12, g12, dq12, parameters(p_miura)) <= 64
+
+            φ12 = project(s12, x -> sin(x) + 0.4 * cos(2x))
+            p_proj_v = MetriplecticODEProblem(
+                MetriplecticFlow(s12, ProjectorBracket(s12, φ12), H12_quad, S12_quad),
+                (0.0, 1.0), 0.05, q12)
+            @test min_allocated(equation(p_proj_v).metric_directional,
+                out12, t, q12, g12, dq12, parameters(p_proj_v)) <= 64
+
+            s2 = TensorSplineSpace((3, 3), 2)
+            N2 = nbasis(s2)
+            M2 = Matrix(mass_matrix(s2))
+            K2 = Matrix(stiffness_matrix(s2))
+            ĥ2 = project(s2, p -> cos(p[1])^2 * sin(p[2])^2 + 0.3 * sin(p[1]))
+            q9 = 0.4 .* random_vector(rng, Float64, N2)
+            g9 = 0.6 .* random_vector(rng, Float64, N2)
+            dq9 = 0.5 .* random_vector(rng, Float64, N2)
+            out9 = similar(q9)
+            p_db_v = MetriplecticODEProblem(
+                MetriplecticFlow(s2, DoubleBracket(s2, ĥ2),
+                    QuadraticHamiltonian(M2), QuadraticHamiltonian(K2)),
+                (0.0, 1.0), 0.05, q9)
+            @test min_allocated(equation(p_db_v).metric_directional,
+                out9, t, q9, g9, dq9, parameters(p_db_v)) <= 64
+        end
     end
 
     @testset "$(rpad("Dimension validation at problem construction", 76))" begin
