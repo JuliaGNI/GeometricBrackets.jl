@@ -25,6 +25,7 @@ if "core" in GROUPS
     @safetestset "Metriplectic flows" include("metriplecticflows.jl")
     @safetestset "KdV" include("equations/kdv.jl")
     @safetestset "Miura" include("integration/miura.jl")
+    @safetestset "GeometricEquations extension" include("integration/equations_ext.jl")
     @safetestset "Burgers" include("equations/burgers.jl")
     @safetestset "Camassa-Holm" include("equations/camassaholm.jl")
     @safetestset "Vlasov" include("equations/vlasov.jl")
