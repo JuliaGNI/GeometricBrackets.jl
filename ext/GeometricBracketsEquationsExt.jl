@@ -49,16 +49,21 @@ end
 _extract_initial_q(ics::Tuple{AbstractArray}) = ics[1]
 
 function _extract_initial_q(ics::Tuple)
+    got = length(ics) == 1 ? "argument of type $(typeof(ics[1]))" :
+          "$(length(ics)) argument(s)"
     throw(ArgumentError(
         "expected a single initial condition (AbstractVector, StateVariable, or " *
-        "NamedTuple with :q), got $(length(ics)) argument(s)"))
+        "NamedTuple with :q), got $got"))
 end
 
 function _validate_initial_state(flow, ics::Tuple)
     q₀ = _extract_initial_q(ics)
     n = length(flow)
-    q₀ isa AbstractVector || throw(DimensionMismatch(
-        "initial state q₀ must be a vector of length $n, got $(typeof(q₀)) of size $(size(q₀))"))
+    if !(q₀ isa AbstractVector)
+        detail = q₀ isa AbstractArray ? " of size $(size(q₀))" : ""
+        throw(DimensionMismatch(
+            "initial state q₀ must be a vector of length $n, got $(typeof(q₀))$detail"))
+    end
     Base.require_one_based_indexing(q₀)
     length(q₀) == n || throw(DimensionMismatch(
         "initial state q₀ has length $(length(q₀)), expected $n"))
@@ -121,9 +126,9 @@ function _hessian_S_callback(flow::MetriplecticFlow)
     end
 end
 
-function _poisson_directional_callback(b::DiscreteBracket)
+function _directional_callback(dir_fn::F, op) where {F}
     function (out, t, q, g, dq, params)
-        D = bracket_directional(b, q, g)
+        D = dir_fn(op, q, g)
         if _might_alias(out, dq)
             out .= D * dq
         else
@@ -133,17 +138,15 @@ function _poisson_directional_callback(b::DiscreteBracket)
     end
 end
 
-function _metric_directional_callback(m::MetricBracket)
-    function (out, t, q, g, dq, params)
-        D = metric_directional(m, q, g)
-        if _might_alias(out, dq)
-            out .= D * dq
-        else
-            mul!(out, D, dq)
-        end
-        return out
-    end
+function _poisson_directional_callback(b::DiscreteBracket)
+    _directional_callback(bracket_directional, b)
 end
+
+function _metric_directional_callback(m::MetricBracket)
+    _directional_callback(metric_directional, m)
+end
+
+_resolve_vbar(v̄, v_cb) = v̄ isa _DefaultVBar ? v_cb : v̄
 
 function _jacobian_callback(flow)
     function (J, t, q, params)
@@ -184,7 +187,7 @@ function GeometricEquations.PoissonODEProblem(
     _validate_initial_state(flow, ics)
     has_H_hess = _has_hessian(flow.hamiltonian)
     v_cb = _vectorfield_callback(flow)
-    _v̄ = v̄ isa _DefaultVBar ? v_cb : v̄
+    _v̄ = _resolve_vbar(v̄, v_cb)
     return PoissonODEProblem(
         _poisson_callback(flow.bracket),
         _hamiltonian_callback(flow),
@@ -231,7 +234,7 @@ function GeometricEquations.MetriplecticODEProblem(
     _validate_initial_state(flow, ics)
     has_S_hess = _has_hessian(flow.entropy)
     v_cb = _vectorfield_callback(flow)
-    _v̄ = v̄ isa _DefaultVBar ? v_cb : v̄
+    _v̄ = _resolve_vbar(v̄, v_cb)
     const_G = _is_constant_metric(flow.metric)
     metric_cb = _metric_callback(flow.metric)
     entropy_cb = _entropy_callback(flow)

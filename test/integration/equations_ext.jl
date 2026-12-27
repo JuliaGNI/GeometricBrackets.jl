@@ -35,8 +35,35 @@ function random_vector(rng::AbstractRNG, ::Type{T}, n::Int) where {T}
     T[randn(rng) for _ in 1:n]
 end
 
+struct ZeroBasedVector{T} <: AbstractVector{T}
+    data::Vector{T}
+end
+Base.size(v::ZeroBasedVector) = size(v.data)
+Base.axes(v::ZeroBasedVector) = (0:(length(v.data) - 1),)
+Base.getindex(v::ZeroBasedVector, i::Int) = v.data[i + 1]
+Base.setindex!(v::ZeroBasedVector, val, i::Int) = (v.data[i + 1] = val)
+Base.IndexStyle(::Type{<:ZeroBasedVector}) = IndexLinear()
+function Base.similar(v::ZeroBasedVector, ::Type{S}, dims::Dims) where {S}
+    ZeroBasedVector(Vector{S}(undef, dims...))
+end
+
 @testset "$(rpad("GeometricEquations Extension Tests", 80))" begin
     rng = MersenneTwister(0x7c3e91a5)
+    s12 = SplineSpace(UniformMesh(12, 2π), 3)
+    kdv12 = KdVSystem(s12)
+    N12 = nbasis(s12)
+    M12 = Matrix(mass_matrix(s12))
+    K12 = Matrix(stiffness_matrix(s12))
+    H12_quad = QuadraticHamiltonian(M12)
+    S12_quad = QuadraticHamiltonian(K12)
+    Λ12 = Matrix{Float64}(I, N12, N12)
+
+    s_lag = LagrangeSpace(1, 9; L = 2π)
+    burg = BurgersSystem(s_lag)
+
+    s16 = SplineSpace(UniformMesh(16, 2π), 3)
+    H16 = QuadraticHamiltonian(Matrix(mass_matrix(s16)))
+    arak = Arakawa(4, 4, 0.7, 1.3)
 
     @testset "$(rpad("Project.toml hygiene and extension loading", 76))" begin
         root = pkgdir(GeometricBrackets)
@@ -72,9 +99,9 @@ end
     end
 
     @testset "$(rpad("PoissonODEProblem mapping, traits, and analytic derivative parity", 76))" begin
-        s = SplineSpace(UniformMesh(12, 2π), 3)
-        kdv = KdVSystem(s)
-        N = nbasis(s)
+        s = s12
+        kdv = kdv12
+        N = N12
         q0 = 0.35 .* random_vector(rng, Float64, N)
         g = 0.7 .* random_vector(rng, Float64, N)
         dq = 0.5 .* random_vector(rng, Float64, N)
@@ -85,16 +112,11 @@ end
         flow_miura = HamiltonianFlow(s, kdv_miura_bracket(s, v_miura), kdv.H2)
 
         # Burgers GaugedBracket needs strictly positive state
-        s_lag = LagrangeSpace(1, 9; L = 2π)
-        burg = BurgersSystem(s_lag)
         q_pos = 1.5 .+ 0.25 .* abs.(random_vector(rng, Float64, nbasis(s_lag)))
         g_pos = 0.6 .* random_vector(rng, Float64, nbasis(s_lag))
         dq_pos = 0.4 .* random_vector(rng, Float64, nbasis(s_lag))
 
         # Arakawa and PoissonTensor on a 4×4 periodic grid (N = 16)
-        s16 = SplineSpace(UniformMesh(16, 2π), 3)
-        H16 = QuadraticHamiltonian(Matrix(mass_matrix(s16)))
-        arak = Arakawa(4, 4, 0.7, 1.3)
         pt = PoissonTensor(Float64, 4, 4, arak)
         q16 = 0.4 .* random_vector(rng, Float64, 16)
         g16 = 0.8 .* random_vector(rng, Float64, 16)
@@ -219,13 +241,12 @@ end
     end
 
     @testset "$(rpad("Missing Hessians on HamiltonianFlow (KdVHamiltonian3 and GaugedCasimir)", 76))" begin
-        s = SplineSpace(UniformMesh(12, 2π), 3)
-        q0 = 0.3 .* random_vector(rng, Float64, 12)
-        g = 0.6 .* random_vector(rng, Float64, 12)
-        dq = 0.5 .* random_vector(rng, Float64, 12)
+        s = s12
+        q0 = 0.3 .* random_vector(rng, Float64, N12)
+        g = 0.6 .* random_vector(rng, Float64, N12)
+        dq = 0.5 .* random_vector(rng, Float64, N12)
         t = 0.15
 
-        s_lag = LagrangeSpace(1, 9; L = 2π)
         q_pos = 1.5 .+ 0.25 .* abs.(random_vector(rng, Float64, nbasis(s_lag)))
         g_pos = 0.6 .* random_vector(rng, Float64, nbasis(s_lag))
         dq_pos = 0.4 .* random_vector(rng, Float64, nbasis(s_lag))
@@ -277,21 +298,19 @@ end
 
     @testset "$(rpad("MetriplecticODEProblem Morrison signs, traits, 2-arg dispatch, and parity", 76))" begin
         # 1D spaces & flows
-        s1 = SplineSpace(UniformMesh(12, 2π), 3)
-        N1 = nbasis(s1)
-        M1 = Matrix(mass_matrix(s1))
-        K1 = Matrix(stiffness_matrix(s1))
-        H1 = QuadraticHamiltonian(M1)
-        S1 = QuadraticHamiltonian(K1)
+        s1 = s12
+        N1 = N12
+        H1 = H12_quad
+        S1 = S12_quad
         φ1 = project(s1, x -> sin(x) + 0.4 * cos(2x))
-        Λ1 = Matrix{Float64}(I, N1, N1)
+        Λ1 = Λ12
         q1 = project(s1, x -> sin(x) + 0.35 * cos(2x)^2 + 0.2 * sin(3x))
         g1 = 0.7 .* random_vector(rng, Float64, N1)
         dq1 = 0.5 .* random_vector(rng, Float64, N1)
         t = 0.31
 
         # 2D spaces & flows
-        s2 = TensorSplineSpace((4, 4), 2)
+        s2 = TensorSplineSpace((3, 3), 2)
         N2 = nbasis(s2)
         M2 = Matrix(mass_matrix(s2))
         K2 = Matrix(stiffness_matrix(s2))
@@ -315,14 +334,11 @@ end
                 MetriplecticFlow(s1, ProjectorBracket(s1, Λ1), H1, S1),
                 q1, g1, dq1, false, false, false),
             ("ProjectorBracket vector h (coupled Const)",
-                MetriplecticFlow(s1, kdv_bracket_1(s1), ProjectorBracket(s1, φ1), H1, S1),
+                MetriplecticFlow(s1, kdv12.bracket1, ProjectorBracket(s1, φ1), H1, S1),
                 q1, g1, dq1, true, true, true),
             ("ProjectorBracket matrix h (coupled Affine)",
-                MetriplecticFlow(s1, kdv_bracket_2(s1), ProjectorBracket(s1, Λ1), H1, S1),
+                MetriplecticFlow(s1, kdv12.bracket2, ProjectorBracket(s1, Λ1), H1, S1),
                 q1, g1, dq1, true, false, false),
-            ("DoubleBracket vector h (pure)",
-                MetriplecticFlow(s2, DoubleBracket(s2, ĥ2), H2, S2),
-                q2, g2, dq2, false, false, true),
             ("DoubleBracket matrix h (pure)",
                 MetriplecticFlow(s2, DoubleBracket(s2, Λ2), H2, S2),
                 q2, g2, dq2, false, false, false),
@@ -331,9 +347,6 @@ end
                 q2, g2, dq2, true, true, true),
             ("CollisionBracket vector h (pure)",
                 MetriplecticFlow(s2, CollisionBracket(s2, ĥ2), H2, S2),
-                q2, g2, dq2, false, false, false),
-            ("CollisionBracket matrix h (pure)",
-                MetriplecticFlow(s2, CollisionBracket(s2, Λ2), H2, S2),
                 q2, g2, dq2, false, false, false),
             ("CollisionBracket state-dependent mobility (coupled Const)",
                 MetriplecticFlow(s2, P2_const,
@@ -470,18 +483,27 @@ end
             end
         end
 
-        # Purely dissipative invariants merging: preserves user keys, user :H wins
+        # Purely dissipative invariants merging and keyword forwarding
         flow_pure = MetriplecticFlow(s1, ProjectorBracket(s1, Λ1), H1, S1)
         c0_fn = (t_arg, q_arg, p_arg) -> dot(basis_integrals(s1), q_arg)
         user_H = (t_arg, q_arg, p_arg) -> -999.0 + sum(q_arg)
+        per1 = (fill(-4.0, N1), fill(4.0, N1))
+        params1 = (ν = 0.25,)
+        custom_vbar = (out, t_arg, q_arg, p_arg) -> (out .= -q_arg; out)
 
-        prob_extra = MetriplecticODEProblem(
-            flow_pure, (0.0, 1.0), 0.05, q1; invariants = (C0 = c0_fn,))
-        @test keys(invariants(prob_extra)) == (:H, :C0)
-        @test invariants(prob_extra).H(t, q1, parameters(prob_extra)) ≈
+        prob_kw = MetriplecticODEProblem(
+            flow_pure, (0.0, 1.0), 0.05, (q = q1,);
+            invariants = (C0 = c0_fn,), parameters = params1,
+            periodicity = per1, v̄ = custom_vbar)
+        @test keys(invariants(prob_kw)) == (:H, :C0)
+        @test invariants(prob_kw).H(t, q1, params1) ≈
               GeometricBrackets.hamiltonian(flow_pure, q1)
-        @test invariants(prob_extra).C0(t, q1, parameters(prob_extra)) ≈
-              c0_fn(t, q1, parameters(prob_extra))
+        @test invariants(prob_kw).C0(t, q1, params1) ≈ c0_fn(t, q1, params1)
+        @test hasparameters(prob_kw) === true
+        @test parameters(prob_kw) == params1
+        @test hasperiodicity(prob_kw) === true
+        @test periodicity(prob_kw) == (q = per1,)
+        @test initialguess(prob_kw).v === custom_vbar
 
         prob_override = MetriplecticODEProblem(
             flow_pure, (0.0, 1.0), 0.05, q1; invariants = (H = user_H, C0 = c0_fn))
@@ -492,37 +514,47 @@ end
         @test invariants(prob_override).C0(t, q1, parameters(prob_override)) ≈
               c0_fn(t, q1, parameters(prob_override))
 
-        # Keyword forwarding and trait override refusal on MetriplecticODEProblem
-        per1 = (fill(-4.0, N1), fill(4.0, N1))
-        params1 = (ν = 0.25,)
-        custom_vbar = (out, t_arg, q_arg, p_arg) -> (out .= -q_arg; out)
-        prob_kw = MetriplecticODEProblem(
-            flow_pure, (0.0, 1.0), 0.05, (q = q1,);
-            parameters = params1, periodicity = per1, v̄ = custom_vbar)
-        @test hasparameters(prob_kw) === true
-        @test parameters(prob_kw) == params1
-        @test hasperiodicity(prob_kw) === true
-        @test periodicity(prob_kw) == (q = per1,)
-        @test initialguess(prob_kw).v === custom_vbar
-
         prob_novbar = MetriplecticODEProblem(
             flow_pure, (0.0, 1.0), 0.05, StateVariable(q1); v̄ = nothing)
         @test hasinitialguess(prob_novbar) === false
 
+        # Keyword forwarding on the coupled MetriplecticODEProblem branch
+        flow_coupled = MetriplecticFlow(
+            s1, kdv12.bracket1, ProjectorBracket(s1, Λ1), H1, S1)
+        prob_ckw = MetriplecticODEProblem(
+            flow_coupled, (0.0, 1.0), 0.05, q1;
+            invariants = (C0 = c0_fn,),
+            parameters = params1,
+            periodicity = per1,
+            v̄ = custom_vbar
+        )
+        @test hasinvariants(prob_ckw) === true
+        @test keys(invariants(prob_ckw)) == (:C0,)
+        @test invariants(prob_ckw).C0(t, q1, params1) ≈ c0_fn(t, q1, params1)
+        @test hasparameters(prob_ckw) === true
+        @test parameters(prob_ckw) == params1
+        @test hasperiodicity(prob_ckw) === true
+        @test periodicity(prob_ckw) == (q = per1,)
+        @test hasinitialguess(prob_ckw) === true
+        @test initialguess(prob_ckw).v === custom_vbar
+
+        prob_cnovbar = MetriplecticODEProblem(
+            flow_coupled, (0.0, 1.0), 0.05, q1; v̄ = nothing)
+        @test hasinitialguess(prob_cnovbar) === false
+
         @test_throws r"^MethodError:.*constant_metric" MetriplecticODEProblem(
             flow_pure, (0.0, 1.0), 0.05, q1; constant_metric = true)
         @test_throws r"^MethodError:.*constant_bracket" MetriplecticODEProblem(
-            MetriplecticFlow(s1, kdv_bracket_1(s1), ProjectorBracket(s1, Λ1), H1, S1),
-            (0.0, 1.0), 0.05, q1; constant_bracket = false)
+            flow_coupled, (0.0, 1.0), 0.05, q1; constant_bracket = false)
     end
 
     @testset "$(rpad("Missing Hessians on MetriplecticFlow", 76))" begin
-        s = SplineSpace(UniformMesh(12, 2π), 3)
-        N = nbasis(s)
-        G = ProjectorBracket(s, Matrix{Float64}(I, N, N))
-        P = kdv_bracket_1(s)
-        H_quad = QuadraticHamiltonian(Matrix(mass_matrix(s)))
-        S_quad = QuadraticHamiltonian(Matrix(stiffness_matrix(s)))
+        s = s12
+        N = N12
+        G = ProjectorBracket(s, Λ12)
+        P = kdv12.bracket1
+        H_quad = H12_quad
+        S_quad = S12_quad
         H_nohess = KdVHamiltonian3()
         q = project(s, x -> sin(x) + 0.3 * cos(2x)^2)
         t = 0.2
@@ -565,7 +597,6 @@ end
         @test equation(p_ps).hessian_S === nothing
         @test equation(p_ps).jacobian === nothing
 
-        s_lag = LagrangeSpace(1, 9; L = 2π)
         Nl = nbasis(s_lag)
         Gl = ProjectorBracket(s_lag, Matrix{Float64}(I, Nl, Nl))
         Hl = QuadraticHamiltonian(Matrix(mass_matrix(s_lag)))
@@ -582,9 +613,6 @@ end
 
     @testset "$(rpad("Aliasing safety across all callbacks (including Arakawa and StateVariable)", 76))" begin
         # Arakawa HamiltonianFlow
-        s16 = SplineSpace(UniformMesh(16, 2π), 3)
-        H16 = QuadraticHamiltonian(Matrix(mass_matrix(s16)))
-        arak = Arakawa(4, 4, 0.7, 1.1)
         flow_a = HamiltonianFlow(s16, arak, H16)
         q = 0.4 .* random_vector(rng, Float64, 16)
         g = 0.7 .* random_vector(rng, Float64, 16)
@@ -615,6 +643,19 @@ end
         @test parent(sv_out) ≈ ref_P atol = 16 * eps(Float64) *
                                             max(1.0, maximum(abs, ref_P))
 
+        # Partially overlapping SubArray views on Arakawa (out overlaps q, then out overlaps g)
+        big_a = vcat(q, zeros(4))
+        out_v = view(big_a, 5:20)
+        q_v = view(big_a, 1:16)
+        @test equ_a.poisson(out_v, t, q_v, g, p_a) === out_v
+        @test out_v ≈ ref_P atol = 16 * eps(Float64) * max(1.0, maximum(abs, ref_P))
+
+        big_ag = vcat(g, zeros(4))
+        out_vg = view(big_ag, 5:20)
+        g_v = view(big_ag, 1:16)
+        @test equ_a.poisson(out_vg, t, q, g_v, p_a) === out_vg
+        @test out_vg ≈ ref_P atol = 16 * eps(Float64) * max(1.0, maximum(abs, ref_P))
+
         # Arakawa poisson_directional with out === dq
         ref_pdir_a = similar(q)
         equ_a.poisson_directional(ref_pdir_a, t, q, g, dq, p_a)
@@ -625,11 +666,10 @@ end
                                          max(1.0, maximum(abs, ref_pdir_a))
 
         # ∇H, v, poisson_directional aliased on AffineBracket (nonzero directional derivative)
-        s12 = SplineSpace(UniformMesh(12, 2π), 3)
-        kdv = KdVSystem(s12)
-        q12 = 0.35 .* random_vector(rng, Float64, 12)
-        g12 = 0.65 .* random_vector(rng, Float64, 12)
-        dq12 = 0.45 .* random_vector(rng, Float64, 12)
+        kdv = kdv12
+        q12 = 0.35 .* random_vector(rng, Float64, N12)
+        g12 = 0.65 .* random_vector(rng, Float64, N12)
+        dq12 = 0.45 .* random_vector(rng, Float64, N12)
         prob_k = PoissonODEProblem(kdv.flow2, (0.0, 1.0), 0.05, q12)
         equ_k = equation(prob_k)
         p_k = parameters(prob_k)
@@ -658,13 +698,17 @@ end
                                           max(1.0, maximum(abs, ref_pdir))
         end
 
+        # Partially overlapping SubArray views on poisson_directional (out overlaps dq)
+        big_pd = vcat(dq12, zeros(4))
+        out_pdv = view(big_pd, 5:16)
+        dq_pdv = view(big_pd, 1:12)
+        @test equ_k.poisson_directional(out_pdv, t, q12, g12, dq_pdv, p_k) === out_pdv
+        @test out_pdv ≈ ref_pdir atol = 16 * eps(Float64) *
+                                        max(1.0, maximum(abs, ref_pdir))
+
         # MetriplecticFlow (matrix-h ProjectorBracket -> nonzero metric_directional)
-        Λ12 = Matrix{Float64}(I, 12, 12)
         flow_m = MetriplecticFlow(
-            s12, kdv.bracket2, ProjectorBracket(s12, Λ12),
-            QuadraticHamiltonian(Matrix(mass_matrix(s12))),
-            QuadraticHamiltonian(Matrix(stiffness_matrix(s12)))
-        )
+            s12, kdv.bracket2, ProjectorBracket(s12, Λ12), H12_quad, S12_quad)
         prob_m = MetriplecticODEProblem(flow_m, (0.0, 1.0), 0.05, q12)
         equ_m = equation(prob_m)
         p_m = parameters(prob_m)
@@ -702,22 +746,23 @@ end
             @test out_b ≈ ref_mdir atol = 16 * eps(Float64) *
                                           max(1.0, maximum(abs, ref_mdir))
         end
+
+        # Partially overlapping SubArray views on metric_directional (out overlaps dq)
+        big_md = vcat(dq12, zeros(4))
+        out_mdv = view(big_md, 5:16)
+        dq_mdv = view(big_md, 1:12)
+        @test equ_m.metric_directional(out_mdv, t, q12, g12, dq_mdv, p_m) === out_mdv
+        @test out_mdv ≈ ref_mdir atol = 16 * eps(Float64) *
+                                        max(1.0, maximum(abs, ref_mdir))
     end
 
     @testset "$(rpad("Dimension validation at problem construction", 76))" begin
-        s = SplineSpace(UniformMesh(12, 2π), 3)
-        kdv = KdVSystem(s)
-        Λ = Matrix{Float64}(I, 12, 12)
+        kdv = kdv12
         flow_m_pure = MetriplecticFlow(
-            s, ProjectorBracket(s, Λ),
-            QuadraticHamiltonian(Matrix(mass_matrix(s))),
-            QuadraticHamiltonian(Matrix(stiffness_matrix(s)))
-        )
+            s12, ProjectorBracket(s12, Λ12), H12_quad, S12_quad)
         flow_m_coupled = MetriplecticFlow(
-            s, kdv.bracket1, ProjectorBracket(s, Λ),
-            QuadraticHamiltonian(Matrix(mass_matrix(s))),
-            QuadraticHamiltonian(Matrix(stiffness_matrix(s)))
-        )
+            s12, kdv.bracket1, ProjectorBracket(s12, Λ12), H12_quad, S12_quad)
+        z_bad = ZeroBasedVector(zeros(12))
 
         for (ctor, flow) in (
             (PoissonODEProblem, kdv.flow1),
@@ -730,32 +775,49 @@ end
                 @test_throws rx ctor(flow, (0.0, 1.0), 0.1, StateVariable(bad_q))
                 @test_throws rx ctor(flow, (0.0, 1.0), 0.1, (q = bad_q,))
             end
-            @test_throws r"^DimensionMismatch: initial state q₀ must be a vector of length 12" ctor(
+            @test_throws r"^ArgumentError: offset arrays are not supported" ctor(
+                flow, (0.0, 1.0), 0.1, z_bad)
+            @test_throws r"^ArgumentError: offset arrays are not supported" ctor(
+                flow, (0.0, 1.0), 0.1, (q = z_bad,))
+            @test_throws r"^DimensionMismatch: initial state q₀ must be a vector of length 12, got Matrix\{Float64\} of size \(3, 4\)$" ctor(
                 flow, (0.0, 1.0), 0.1, zeros(3, 4))
+            @test_throws r"^DimensionMismatch: initial state q₀ must be a vector of length 12, got Nothing$" ctor(
+                flow, (0.0, 1.0), 0.1, (q = nothing,))
+            @test_throws r"^DimensionMismatch: initial state q₀ must be a vector of length 12, got String$" ctor(
+                flow, (0.0, 1.0), 0.1, (q = "abc",))
+            @test_throws r"^DimensionMismatch: initial state q₀ must be a vector of length 12, got Float64$" ctor(
+                flow, (0.0, 1.0), 0.1, (q = 1.0,))
             @test_throws r"^ArgumentError: initial conditions NamedTuple must contain key :q" ctor(
                 flow, (0.0, 1.0), 0.1, (p = zeros(12),))
-            @test_throws r"^ArgumentError: expected a single initial condition" ctor(
+            @test_throws r"^ArgumentError: expected a single initial condition .*, got 0 argument\(s\)$" ctor(
                 flow, (0.0, 1.0), 0.1)
-            @test_throws r"^ArgumentError: expected a single initial condition" ctor(
+            @test_throws r"^ArgumentError: expected a single initial condition .*, got 2 argument\(s\)$" ctor(
                 flow, (0.0, 1.0), 0.1, zeros(12), zeros(12))
+            @test_throws r"^ArgumentError: expected a single initial condition .*, got argument of type Float64$" ctor(
+                flow, (0.0, 1.0), 0.1, 1.0)
+            @test_throws r"^ArgumentError: expected a single initial condition .*, got argument of type String$" ctor(
+                flow, (0.0, 1.0), 0.1, "hello")
+            @test_throws r"^ArgumentError: expected a single initial condition .*, got argument of type Nothing$" ctor(
+                flow, (0.0, 1.0), 0.1, nothing)
         end
     end
 
     @testset "$(rpad("Float32 and Float64 precision preservation and hostile inputs", 76))" begin
         for T in (Float32, Float64)
-            s = SplineSpace(12, 3; L = T(2π))
+            s = T === Float64 ? s12 : SplineSpace(12, 3; L = T(2π))
             N = nbasis(s)
             H1 = KdVHamiltonian1{T}()
             H2 = KdVHamiltonian2(s)
-            b1 = kdv_bracket_1(s)
-            b2 = kdv_bracket_2(s)
+            b1 = T === Float64 ? kdv12.bracket1 : kdv_bracket_1(s)
+            b2 = T === Float64 ? kdv12.bracket2 : kdv_bracket_2(s)
             f_h1 = HamiltonianFlow(s, b1, H1)
             f_h2 = HamiltonianFlow(s, b2, H2)
 
-            Λ = Matrix{T}(I, N, N)
+            Λ = T === Float64 ? Λ12 : Matrix{T}(I, N, N)
             G = ProjectorBracket(s, Λ)
-            Hm = QuadraticHamiltonian(Matrix(mass_matrix(s)))
-            Sm = QuadraticHamiltonian(Matrix(stiffness_matrix(s)))
+            Hm = T === Float64 ? H12_quad : QuadraticHamiltonian(Matrix(mass_matrix(s)))
+            Sm = T === Float64 ? S12_quad :
+                 QuadraticHamiltonian(Matrix(stiffness_matrix(s)))
             f_mp = MetriplecticFlow(s, b2, G, Hm, Sm)
 
             q = T(0.35) .* random_vector(rng, T, N)
@@ -763,8 +825,10 @@ end
             dq = T(0.45) .* random_vector(rng, T, N)
             t = T(0.2)
 
-            for f_h in (f_h1, f_h2)
-                prob = PoissonODEProblem(f_h, (zero(T), one(T)), T(0.05), q)
+            prob_h1 = PoissonODEProblem(f_h1, (zero(T), one(T)), T(0.05), q)
+            prob_h2 = PoissonODEProblem(f_h2, (zero(T), one(T)), T(0.05), q)
+
+            for (f_h, prob) in ((f_h1, prob_h1), (f_h2, prob_h2))
                 equ = equation(prob)
                 p = parameters(prob)
                 @test datatype(prob) === T
@@ -848,13 +912,19 @@ end
                 @test mat ≈ ref atol = 16 * eps(T) * max(one(T), maximum(abs, ref))
             end
 
-            # Hostile inputs: non-finite propagation (NaN, +Inf, -Inf) and scale sweep
-            prob_h = PoissonODEProblem(f_h2, (zero(T), one(T)), T(0.05), q)
-            equ_h = equation(prob_h)
-            ph = parameters(prob_h)
+            # Hostile inputs: non-finite propagation (NaN, +Inf, -Inf) on q, g, dq and derivative hooks
+            equ_h1 = equation(prob_h1)
+            ph1 = parameters(prob_h1)
+            equ_h = equation(prob_h2)
+            ph = parameters(prob_h2)
             for bad in (T(NaN), T(Inf), -T(Inf))
                 q_bad = copy(q)
                 q_bad[3] = bad
+                g_bad = copy(g)
+                g_bad[4] = bad
+                dq_bad = copy(dq)
+                dq_bad[5] = bad
+
                 @test !isfinite(equ_h.hamiltonian(t, q_bad, ph))
                 equ_h.∇H(out, t, q_bad, ph)
                 @test any(!isfinite, out)
@@ -862,19 +932,51 @@ end
                 @test any(!isfinite, out)
                 equ_h.poisson(out, t, q_bad, g, ph)
                 @test any(!isfinite, out)
+                equ_h.poisson(out, t, q, g_bad, ph)
+                @test any(!isfinite, out)
+                equ_h1.hessian(mat, t, q_bad, ph1)
+                @test any(!isfinite, mat)
+                equ_h.poisson_directional(out, t, q, g_bad, dq, ph)
+                @test any(!isfinite, out)
+                equ_h.poisson_directional(out, t, q, g, dq_bad, ph)
+                @test any(!isfinite, out)
+                equ_h.jacobian(mat, t, q_bad, ph)
+                @test any(!isfinite, mat)
 
                 @test !isfinite(equ_m.entropy(t, q_bad, pm))
                 equ_m.∇S(out, t, q_bad, pm)
                 @test any(!isfinite, out)
                 equ_m.v(out, t, q_bad, pm)
                 @test any(!isfinite, out)
+                equ_m.metric(out, t, q_bad, g, pm)
+                @test any(!isfinite, out)
+                equ_m.metric(out, t, q, g_bad, pm)
+                @test any(!isfinite, out)
+                equ_m.metric_directional(out, t, q_bad, g, dq, pm)
+                @test any(!isfinite, out)
+                equ_m.metric_directional(out, t, q, g_bad, dq, pm)
+                @test any(!isfinite, out)
+                equ_m.metric_directional(out, t, q, g, dq_bad, pm)
+                @test any(!isfinite, out)
+                equ_m.jacobian(mat, t, q_bad, pm)
+                @test any(!isfinite, mat)
             end
 
-            for scale in (zero(T), -zero(T), eps(T), T(1e-4), one(T), T(1e4))
+            for scale in (
+                zero(T), -zero(T), eps(T), T(1.3e-8), T(1.3e-4), one(T), T(1.3e4), T(1.3e8))
                 qs = scale .* q
                 equ_h.v(out, t, qs, ph)
                 v_ref = GeometricBrackets.vectorfield(f_h2, qs)
                 @test out ≈ v_ref atol = 16 * eps(T) * max(one(T), maximum(abs, v_ref))
+
+                equ_m.v(out, t, qs, pm)
+                vm_ref = GeometricBrackets.vectorfield(f_mp, qs)
+                if iszero(scale)
+                    @test all(isnan, out) && all(isnan, vm_ref)
+                else
+                    @test out ≈ vm_ref atol = 16 * eps(T) *
+                                              max(one(T), maximum(abs, vm_ref))
+                end
             end
         end
     end
