@@ -110,6 +110,9 @@ hamiltonian(f::HamiltonianFlow) = f.hamiltonian
 hamiltonian(f::HamiltonianFlow, û::AbstractVector) = hamiltonian(f.hamiltonian, f.space, û)
 gradient(f::HamiltonianFlow, û::AbstractVector) = gradient(f.hamiltonian, f.space, û)
 hessian(f::HamiltonianFlow, û::AbstractVector) = hessian(f.hamiltonian, f.space, û)
+function hessian_directional(f::HamiltonianFlow, û::AbstractVector, v::AbstractVector)
+    hessian_directional(f.hamiltonian, f.space, û, v)
+end
 
 """
     vectorfield(flow, û)
@@ -169,3 +172,41 @@ function add_bracket_term!(J::AbstractMatrix, b::DiscreteBracket, û, g)
 end
 
 add_bracket_term!(J::AbstractMatrix, ::ConstantBracket, û, g) = J
+
+@doc raw"""
+    jacobian_directional(flow, û, v)
+
+The derivative ``\partial (J(\hat{u}) v) / \partial \hat{u}`` of the flow's [`jacobian`](@ref)
+applied to a fixed vector `v`, returning an `N × N` matrix with entry
+``\sum_k (\partial J_{ik} / \partial \hat{u}_m) v_k``.
+
+For a [`HamiltonianFlow`](@ref) with a [`ConstantBracket`](@ref) or [`AffineBracket`](@ref),
+this is assembled from [`hessian_directional`](@ref) and [`bracket_directional`](@ref)
+without forming any ``O(N^3)`` tensor. When the Hamiltonian also provides an analytic
+[`hessian_directional`](@ref) (as every built-in Hamiltonian with a [`hessian`](@ref) method
+does), the step Jacobian and [`tangent_map`](@ref) of [`AverageVectorField3`](@ref) and
+[`AverageVectorField4`](@ref) remain exact to round-off; custom Hamiltonians without one
+fall back to finite differences inside [`hessian_directional`](@ref). For any other
+[`AbstractFlow`](@ref), the fallback differentiates `jacobian(flow, û) * v` by finite
+differences (central where the domain permits, shrinking the step or switching to a
+one-sided stencil near a domain boundary).
+"""
+function jacobian_directional(f::AbstractFlow, û::AbstractVector, v::AbstractVector)
+    _fd_directional(x -> jacobian(f, x), û, v)
+end
+
+function jacobian_directional(
+        f::HamiltonianFlow{<:Any, <:DiscreteSpace, <:ConstantBracket},
+        û::AbstractVector, v::AbstractVector)
+    poisson_matrix(f.bracket, û) * hessian_directional(f, û, v)
+end
+
+function jacobian_directional(
+        f::HamiltonianFlow{<:Any, <:DiscreteSpace, <:AffineBracket},
+        û::AbstractVector, v::AbstractVector)
+    b = f.bracket
+    H2 = hessian(f, û)
+    P = poisson_matrix(b, û)
+    Lv = b.Minv * kernel_matrix(b, v) * b.Minv
+    bracket_directional(b, û, H2 * v) .+ P * hessian_directional(f, û, v) .+ Lv * H2
+end

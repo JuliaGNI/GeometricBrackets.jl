@@ -39,6 +39,142 @@ The Hessian ``\\partial^2 H / \\partial \\hat{u}_i \\partial \\hat{u}_j``, symme
 """
 function hessian end
 
+function _fd_eval(eval_fn::F, x::AbstractVector, v::AbstractVector) where {F}
+    try
+        return eval_fn(x) * v
+    catch e
+        e isa DomainError && return nothing
+        rethrow()
+    end
+end
+
+function _fd_directional(eval_fn::F, û::AbstractVector, v::AbstractVector) where {F}
+    T = float(promote_type(eltype(û), eltype(v)))
+    RT = real(T)
+    N = length(û)
+    D = Matrix{T}(undef, N, N)
+    x = Vector{T}(undef, N)
+    step_scale = cbrt(eps(RT))
+    one_sided_scale = sqrt(eps(RT))
+    j0 = nothing
+    @inbounds for m in 1:N
+        um = convert(T, û[m])
+        scale = max(one(RT), abs(um))
+        h = step_scale * scale
+        h_min = iszero(um) ? zero(RT) : 16 * eps(abs(um))
+
+        x .= û
+        x[m] = um + h
+        jp = _fd_eval(eval_fn, x, v)
+        x[m] = um - h
+        jm = _fd_eval(eval_fn, x, v)
+
+        if jp !== nothing && jm !== nothing
+            D[:, m] .= (jp .- jm) ./ (2 * h)
+            continue
+        end
+
+        # One side left the domain (e.g. a square-root gauge near zero). Shrink the step
+        # to find a domain-valid central stencil first; if the state lies on the boundary,
+        # fall back to a one-sided difference on the valid side.
+        h_try = h
+        central_ok = false
+        for _ in 1:64
+            h_try /= 4
+            (h_try > h_min && um + h_try != um && um - h_try != um) || break
+            x[m] = um + h_try
+            jp_try = _fd_eval(eval_fn, x, v)
+            x[m] = um - h_try
+            jm_try = _fd_eval(eval_fn, x, v)
+            if jp_try !== nothing && jm_try !== nothing
+                # Refine by halving only while successive central estimates converge;
+                # stop as soon as round-off cancellation begins to grow.
+                d_best = (jp_try .- jm_try) ./ (2 * h_try)
+                prev_diff = RT(Inf)
+                h_ref = h_try
+                for _ in 1:16
+                    h_ref /= 2
+                    (h_ref > h_min && um + h_ref != um && um - h_ref != um) || break
+                    x[m] = um + h_ref
+                    jp_ref = _fd_eval(eval_fn, x, v)
+                    x[m] = um - h_ref
+                    jm_ref = _fd_eval(eval_fn, x, v)
+                    (jp_ref === nothing || jm_ref === nothing) && break
+                    d_ref = (jp_ref .- jm_ref) ./ (2 * h_ref)
+                    diff = maximum(abs, d_ref .- d_best)
+                    (iszero(diff) || diff >= prev_diff) && break
+                    d_best = d_ref
+                    prev_diff = diff
+                end
+                D[:, m] .= d_best
+                central_ok = true
+                break
+            end
+        end
+        central_ok && continue
+
+        if j0 === nothing
+            x[m] = um
+            j0 = eval_fn(x) * v
+        end
+        h_one = one_sided_scale * scale
+        done = false
+        for _ in 1:64
+            (h_one > h_min && (um + h_one != um || um - h_one != um)) || break
+            x[m] = um + h_one
+            jp_one = _fd_eval(eval_fn, x, v)
+            if jp_one !== nothing
+                D[:, m] .= (jp_one .- j0) ./ h_one
+                done = true
+                break
+            end
+            x[m] = um - h_one
+            jm_one = _fd_eval(eval_fn, x, v)
+            if jm_one !== nothing
+                D[:, m] .= (j0 .- jm_one) ./ h_one
+                done = true
+                break
+            end
+            h_one /= 4
+        end
+        done || throw(DomainError(um,
+            "finite-difference perturbation left the domain on both sides of coordinate $m"))
+    end
+    return D
+end
+
+@doc raw"""
+    hessian_directional(H, space, û, v)
+
+The directional derivative of the Hessian applied to `v`,
+
+```math
+\left( \mathrm{hessian\_directional}(H, s, \hat{u}, v) \right)_{jm}
+  = \sum_k \frac{\partial^3 H}{\partial \hat{u}_j \partial \hat{u}_k \partial \hat{u}_m} v_k .
+```
+
+Every built-in Hamiltonian with a [`hessian`](@ref) method provides this in closed form,
+which keeps the step Jacobian and [`tangent_map`](@ref) of [`AverageVectorField3`](@ref) and
+[`AverageVectorField4`](@ref) analytic to round-off. The fallback for an arbitrary
+`DiscreteHamiltonian` differentiates `hessian(H, space, û) * v` by finite differences
+(central where the domain permits, shrinking the step or switching to a one-sided stencil
+near a domain boundary).
+"""
+function hessian_directional(
+        H::DiscreteHamiltonian, s::DiscreteSpace, û::AbstractVector, v::AbstractVector)
+    D = _fd_directional(x -> hessian(H, s, x), û, v)
+    return (D + D') / 2
+end
+
+# Whether the fixed two-point Gauß-Legendre rule integrates the gradient of `H` exactly
+# along any segment (polynomial `H` of degree at most 4). Unknown custom Hamiltonians
+# default to `false`.
+_avf_quadrature_exact(::DiscreteHamiltonian) = false
+
+# Structural equality for `isenergypreserving(::ProjectionMethod, ::HamiltonianFlow)`,
+# avoiding object-identity mismatches on array-holding `DiscreteHamiltonian` structs.
+_same_hamiltonian(a::DiscreteHamiltonian, b::DiscreteHamiltonian) = a == b
+
 """
     gradient!(g, H, space, û)
 
@@ -78,6 +214,12 @@ function hamiltonian(H::QuadraticHamiltonian, s::DiscreteSpace, û::AbstractVect
 end
 gradient(H::QuadraticHamiltonian, s::DiscreteSpace, û::AbstractVector) = H.A * û
 hessian(H::QuadraticHamiltonian, s::DiscreteSpace, û::AbstractVector) = H.A
+function hessian_directional(
+        ::QuadraticHamiltonian, s::DiscreteSpace, û::AbstractVector, v::AbstractVector)
+    zeros(float(promote_type(eltype(û), eltype(v))), length(û), length(û))
+end
+_avf_quadrature_exact(::QuadraticHamiltonian) = true
+_same_hamiltonian(a::QuadraticHamiltonian, b::QuadraticHamiltonian) = a.A == b.A
 
 @doc raw"""
     MassCasimir(space)
@@ -111,6 +253,12 @@ gradient(H::MassCasimir, s::DiscreteSpace, û::AbstractVector) = H.g
 function hessian(H::MassCasimir{T}, s::DiscreteSpace, û::AbstractVector) where {T}
     zeros(T, length(û), length(û))
 end
+function hessian_directional(
+        ::MassCasimir, s::DiscreteSpace, û::AbstractVector, v::AbstractVector)
+    zeros(float(promote_type(eltype(û), eltype(v))), length(û), length(û))
+end
+_avf_quadrature_exact(::MassCasimir) = true
+_same_hamiltonian(a::MassCasimir, b::MassCasimir) = a.g == b.g
 
 @doc raw"""
     GaugedCasimir(g, G)
@@ -135,4 +283,7 @@ end
 gradient(H::GaugedCasimir, s::DiscreteSpace, û::AbstractVector) = H.n .* H.dG.(û)
 function hessian(H::GaugedCasimir, s::DiscreteSpace, û::AbstractVector)
     throw(ArgumentError("the Hessian of a GaugedCasimir is not implemented"))
+end
+function _same_hamiltonian(a::GaugedCasimir, b::GaugedCasimir)
+    a.n == b.n && a.G == b.G && a.dG == b.dG
 end

@@ -168,6 +168,21 @@ function hessian(H::CamassaHolmHamiltonian1, s::DiscreteSpace, m̂::AbstractVect
     (B = H.helmholtz.M * (H.helmholtz.Afact \ H.helmholtz.M); (B + B') / 2)
 end
 
+function hessian_directional(
+        ::CamassaHolmHamiltonian1, s::DiscreteSpace, m̂::AbstractVector, v::AbstractVector)
+    zeros(float(promote_type(eltype(m̂), eltype(v))), length(m̂), length(m̂))
+end
+
+_avf_quadrature_exact(::CamassaHolmHamiltonian1) = true
+function _same_hamiltonian(a::CamassaHolmHamiltonian1, b::CamassaHolmHamiltonian1)
+    a.helmholtz.A == b.helmholtz.A && a.helmholtz.M == b.helmholtz.M
+end
+
+function isenergypreserving(::ImplicitMidpoint,
+        f::HamiltonianFlow{<:Any, <:Any, <:DiscreteBracket, <:CamassaHolmHamiltonian1})
+    _isantisymmetric_bracket(f.bracket)
+end
+
 @doc raw"""
     CamassaHolmHamiltonian2(space)
 
@@ -229,6 +244,16 @@ function hessian(H::CamassaHolmHamiltonian2, s::DiscreteSpace, m̂::AbstractVect
     Hu = (Hu + Hu') / 2
     B = H.helmholtz.M * (H.helmholtz.Afact \ Hu) * (H.helmholtz.Afact \ H.helmholtz.M)
     (B + B') / 2
+end
+
+function hessian_directional(
+        H::CamassaHolmHamiltonian2, s::DiscreteSpace, m̂::AbstractVector, v::AbstractVector)
+    hessian(H, s, v)
+end
+
+_avf_quadrature_exact(::CamassaHolmHamiltonian2) = true
+function _same_hamiltonian(a::CamassaHolmHamiltonian2, b::CamassaHolmHamiltonian2)
+    a.helmholtz.A == b.helmholtz.A && a.helmholtz.M == b.helmholtz.M
 end
 
 @doc raw"""

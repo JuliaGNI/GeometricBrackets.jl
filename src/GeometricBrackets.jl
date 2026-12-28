@@ -131,11 +131,12 @@ export MetriplecticFlow, entropy, entropy_gradient, entropy_hessian
 include("metriplecticflows.jl")
 
 export IntegratorMethod, ExplicitEuler, RungeKutta4, ImplicitMidpoint,
-       AverageVectorField, DiscreteGradient, Gonzalez, GonzalezMass,
+       AverageVectorField, AverageVectorField3, AverageVectorField4,
+       DiscreteGradient, Gonzalez, GonzalezMass,
        ProjectionMethod
 export Integrator, integrate_step!, tangent_map, default_f_abstol
-public laststep
-public bracket_directional, GaugedCasimir
+public laststep, isenergypreserving
+public bracket_directional, hessian_directional, jacobian_directional, GaugedCasimir
 
 include("integrators.jl")
 include("mixed.jl")

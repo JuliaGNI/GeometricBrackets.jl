@@ -65,7 +65,8 @@ systems, so it is why the trade-off is expected, not a proof that it is unavoida
 | | Poisson map | generating `H` | mass |
 |:--|:--|:--|:--|
 | [`ImplicitMidpoint`](@ref) | yes, for a constant bracket | only if `H` is quadratic | yes |
-| [`AverageVectorField`](@ref) | no | yes, for a constant bracket | yes |
+| [`AverageVectorField`](@ref) | no | yes, for a constant bracket and polynomial `H` of degree ``\le 4`` | yes |
+| [`AverageVectorField3`](@ref), [`AverageVectorField4`](@ref) | no | yes, for a constant bracket and polynomial `H` of degree ``\le 4`` | yes |
 | [`Gonzalez`](@ref) | no | yes, for any `H` | yes |
 | [`ExplicitEuler`](@ref), [`RungeKutta4`](@ref) | no | no | yes |
 

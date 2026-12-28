@@ -20,6 +20,65 @@ GeometricBrackets.space(f::_QuadraticODEFlow) = f.space
 function GeometricBrackets.vectorfield(f::_QuadraticODEFlow, u::AbstractVector)
     -(f.rates .* u .^ 2)
 end
+function GeometricBrackets.jacobian(f::_QuadraticODEFlow, u::AbstractVector)
+    Matrix(Diagonal(-2 .* f.rates .* u))
+end
+
+# Custom Hamiltonian without a specialised `hessian_directional` to test the FD fallback.
+struct _QuarticTestHamiltonian <: DiscreteHamiltonian{Float64} end
+function GeometricBrackets.hamiltonian(::_QuarticTestHamiltonian, ::DiscreteSpace, u::AbstractVector)
+    sum(u .^ 4) / 4
+end
+function GeometricBrackets.gradient(::_QuarticTestHamiltonian, ::DiscreteSpace, u::AbstractVector)
+    u .^ 3
+end
+function GeometricBrackets.hessian(::_QuarticTestHamiltonian, ::DiscreteSpace, u::AbstractVector)
+    Matrix(Diagonal(3 .* u .^ 2))
+end
+
+# Degree-6 Hamiltonian whose quintic gradient is not integrated exactly by 2-point Gauß-Legendre.
+struct _SexticTestHamiltonian <: DiscreteHamiltonian{Float64} end
+function GeometricBrackets.hamiltonian(::_SexticTestHamiltonian, ::DiscreteSpace, u::AbstractVector)
+    sum(u .^ 6) / 6
+end
+function GeometricBrackets.gradient(::_SexticTestHamiltonian, ::DiscreteSpace, u::AbstractVector)
+    u .^ 5
+end
+function GeometricBrackets.hessian(::_SexticTestHamiltonian, ::DiscreteSpace, u::AbstractVector)
+    Matrix(Diagonal(5 .* u .^ 4))
+end
+
+# Flow with domain `u ≥ 0` (lower boundary at 0) to exercise the one-sided FD fallback.
+struct _LowerBoundaryFlow{ST <: DiscreteSpace{Float64}} <: AbstractFlow{Float64}
+    space::ST
+end
+GeometricBrackets.space(f::_LowerBoundaryFlow) = f.space
+function GeometricBrackets.vectorfield(::_LowerBoundaryFlow, u::AbstractVector)
+    (2 // 7) .* (sqrt.(u) .* u .^ 3) .+ (1 // 2) .* u .^ 2
+end
+function GeometricBrackets.jacobian(::_LowerBoundaryFlow, u::AbstractVector)
+    Matrix(Diagonal(sqrt.(u) .* u .^ 2 .+ u))
+end
+
+# Custom Hamiltonian with Hessian `1 + u` restricted to `u ≥ 0` (exact derivative is `1`).
+struct _NonNegLinearHessianHamiltonian <: DiscreteHamiltonian{Float64} end
+function GeometricBrackets.hessian(
+        ::_NonNegLinearHessianHamiltonian, ::DiscreteSpace, u::AbstractVector)
+    any(<(0), u) && throw(DomainError(u, "requires u >= 0"))
+    Matrix(Diagonal(1 .+ u))
+end
+
+# Custom flow with `J(u) = 2u` restricted to a closed interval `[lo, hi]`.
+struct _BoxDomainFlow{ST <: DiscreteSpace{Float64}} <: AbstractFlow{Float64}
+    space::ST
+    lo::Float64
+    hi::Float64
+end
+GeometricBrackets.space(f::_BoxDomainFlow) = f.space
+function GeometricBrackets.jacobian(f::_BoxDomainFlow, u::AbstractVector)
+    all(x -> f.lo <= x <= f.hi, u) || throw(DomainError(u, "outside [$(f.lo), $(f.hi)]"))
+    Matrix(Diagonal(2 .* u))
+end
 
 @testset "$(rpad("Integrator Tests",80))" begin
     s = SplineSpace(UniformMesh(20, 2π), 3)
@@ -28,7 +87,8 @@ end
 
     @testset "$(rpad("one step of every method runs and stays finite",76))" begin
         for meth in (ExplicitEuler(), RungeKutta4(), ImplicitMidpoint(),
-            AverageVectorField(), Gonzalez(), GonzalezMass())
+            AverageVectorField(), AverageVectorField3(), AverageVectorField4(),
+            Gonzalez(), GonzalezMass())
             for flow in (sys.flow1, sys.flow2)
                 integ = Integrator(flow, meth, 1e-4)
                 û = copy(u0)
@@ -109,7 +169,8 @@ end
     end
 
     @testset "$(rpad("tangent map against finite differences",76))" begin
-        for meth in (ImplicitMidpoint(), AverageVectorField(), Gonzalez(), ExplicitEuler())
+        for meth in (ImplicitMidpoint(), AverageVectorField(), AverageVectorField3(),
+            AverageVectorField4(), Gonzalez(), ExplicitEuler())
             integ = Integrator(sys.flow1, meth, 1e-3)
             DΦ = tangent_map(integ, copy(u0))
             h = 1e-6
@@ -125,16 +186,276 @@ end
         end
     end
 
+    @testset "$(rpad("hessian_directional and jacobian_directional against finite differences",76))" begin
+        ch = CamassaHolmSystem(s)
+        miura = MiuraSystem(s)
+        v0 = project(s, miura_initial_v(2π))
+        m0 = momentum(ch, project(s, x -> 1 + 0.5sin(x)))
+        w = randn(length(u0))
+        h = 1e-5
+
+        for (H, x) in (
+            (sys.H1, u0), (sys.H2, u0), (sys.C0, u0),
+            (miura.H, v0), (ch.H1, m0), (ch.H2, m0),
+            (_QuarticTestHamiltonian(), u0))
+            D = GeometricBrackets.hessian_directional(H, s, x, w)
+            for k in (1, 7, 15)
+                e = zeros(length(x))
+                e[k] = h
+                fd = (hessian(H, s, x .+ e) * w .- hessian(H, s, x .- e) * w) ./ 2h
+                @test D[:, k] ≈ fd atol = 1e-5 * max(1, maximum(abs, fd))
+            end
+        end
+
+        for (flow, x) in (
+            (sys.flow1, u0), (sys.flow2, u0), (miura.flow, v0),
+            (ch.flow1, m0), (ch.flow2, m0))
+            D = GeometricBrackets.jacobian_directional(flow, x, w)
+            for k in (1, 7, 15)
+                e = zeros(length(x))
+                e[k] = h
+                fd = (jacobian(flow, x .+ e) * w .- jacobian(flow, x .- e) * w) ./ 2h
+                @test D[:, k] ≈ fd atol = 1e-4 * max(1, maximum(abs, fd))
+            end
+        end
+
+        # Generic AbstractFlow fallback on a custom flow with exact analytic second derivative
+        # ∂(J(u) v)/∂u = Diagonal(-2 .* rates .* v).
+        rates = [0.7, 3.0]
+        qflow = _QuadraticODEFlow(s, rates)
+        x2 = [1.1, -0.8]
+        v2 = [0.6, 1.3]
+        D2 = GeometricBrackets.jacobian_directional(qflow, x2, v2)
+        @test D2 ≈ Matrix(Diagonal(-2 .* rates .* v2)) atol = 1e-8
+
+        # Domain-safe FD fallback near the positive boundary of BurgersSystem's sqrt gauge.
+        bsys = BurgersSystem(3, 5)
+        ub = fill(1.0, nbasis(bsys))
+        ub[1] = 1e-7
+        wb = ones(nbasis(bsys))
+        Db = GeometricBrackets.jacobian_directional(bsys.flow, ub, wb)
+        @test all(isfinite, Db)
+        # Verify the near-boundary column against an explicit interior central difference.
+        hb = 1e-12
+        e1 = zeros(nbasis(bsys))
+        e1[1] = hb
+        fdb1 = (jacobian(bsys.flow, ub .+ e1) * wb .- jacobian(bsys.flow, ub .- e1) * wb) ./
+               (2 * hb)
+        @test Db[:, 1] ≈ fdb1 rtol = 1e-5
+
+        for meth in (AverageVectorField3(), AverageVectorField4())
+            integ_b = Integrator(bsys.flow, meth, 1e-5; û₀ = ub)
+            ub_next = copy(ub)
+            integrate_step!(ub_next, integ_b)
+            @test all(isfinite, ub_next)
+            @test ub_next != ub
+            @test all(isfinite, tangent_map(integ_b, copy(ub)))
+        end
+
+        # One-sided stencil directly on a lower domain boundary `u[1] == 0`.
+        bflow = _LowerBoundaryFlow(s)
+        xb = [0.0, 1.0]
+        vb = [0.7, 1.3]
+        Dbnd = GeometricBrackets.jacobian_directional(bflow, xb, vb)
+        @test Dbnd ≈ Matrix(Diagonal([(1.0) * vb[1], (2.5 + 1.0) * vb[2]])) atol = 1e-6
+
+        # Near-boundary refinement stops before cancellation degrades a smooth stencil.
+        Dlin = GeometricBrackets.hessian_directional(
+            _NonNegLinearHessianHamiltonian(), s, [1e-7], [1.0])
+        @test abs(Dlin[1, 1] - 1.0) < 1e-8
+
+        # Tiny sub-eps domains `[0, 1e-16]` (positive one-sided) and `[-1e-16, 0]` (negative
+        # one-sided) succeed below unit-scale `eps(Float64)`; an isolated-point domain throws.
+        Dpos = GeometricBrackets.jacobian_directional(
+            _BoxDomainFlow(s, 0.0, 1e-16), [0.0], [1.0])
+        @test Dpos ≈ [2.0;;] atol = 1e-12
+        Dneg = GeometricBrackets.jacobian_directional(
+            _BoxDomainFlow(s, -1e-16, 0.0), [0.0], [1.0])
+        @test Dneg ≈ [2.0;;] atol = 1e-12
+        @test_throws r"^DomainError with 0\.0:\nfinite-difference perturbation left the domain on both sides of coordinate 1" GeometricBrackets.jacobian_directional(
+            _BoxDomainFlow(s, 0.0, 0.0), [0.0], [1.0])
+    end
+
+    @testset "$(rpad("AverageVectorField3 and AverageVectorField4 Jacobians and orders",76))" begin
+        miura = MiuraSystem(s)
+        v0 = project(s, miura_initial_v(2π))
+        dt = 2e-3
+        h = 1e-6
+
+        # Exact residual_jacobian! and residual_jacobian_initial on flow1, flow2, and Miura.
+        for (flow, x) in ((sys.flow1, u0), (sys.flow2, u0), (miura.flow, v0))
+            y = x .+ 0.02 .* randn(length(x))
+            for meth in (AverageVectorField3(), AverageVectorField4())
+                Jy = zeros(length(x), length(x))
+                GeometricBrackets.residual_jacobian!(Jy, meth, flow, x, y, dt)
+                Ju = GeometricBrackets.residual_jacobian_initial(meth, flow, x, y, dt)
+                for k in (1, 8, 16)
+                    e = zeros(length(x))
+                    e[k] = h
+                    rp, rm = similar(x), similar(x)
+                    GeometricBrackets.residual!(rp, meth, flow, x, y .+ e, dt)
+                    GeometricBrackets.residual!(rm, meth, flow, x, y .- e, dt)
+                    fdy = (rp .- rm) ./ 2h
+                    @test Jy[:, k] ≈ fdy atol = 1e-5 * max(1, maximum(abs, fdy))
+
+                    GeometricBrackets.residual!(rp, meth, flow, x .+ e, y, dt)
+                    GeometricBrackets.residual!(rm, meth, flow, x .- e, y, dt)
+                    fdu = (rp .- rm) ./ 2h
+                    @test Ju[:, k] ≈ fdu atol = 1e-5 * max(1, maximum(abs, fdu))
+                end
+            end
+        end
+
+        # Observed convergence orders on KdV flow1 against an independent RK4 reference.
+        T_end = 0.04
+        rk_ref = Integrator(sys.flow1, RungeKutta4(), T_end / 4096)
+        u_ref = copy(u0)
+        for _ in 1:4096
+            integrate_step!(u_ref, rk_ref)
+        end
+
+        for (meth, expected_order) in (
+            (AverageVectorField(), 2),
+            (AverageVectorField3(), 3),
+            (AverageVectorField4(), 4))
+            ns = (16, 32, 64, 128)
+            errs = map(ns) do n
+                integ = Integrator(sys.flow1, meth, T_end / n; û₀ = u0)
+                u = copy(u0)
+                for _ in 1:n
+                    integrate_step!(u, integ)
+                end
+                maximum(abs, u .- u_ref)
+            end
+            @test all(errs[i + 1] < errs[i] for i in 1:(length(errs) - 1))
+            orders = [log2(errs[i] / errs[i + 1]) for i in 1:(length(errs) - 1)]
+            @test (expected_order - 0.15) < last(orders) < (expected_order + 0.15)
+        end
+
+        # One-step Poisson-map defect scales as O(dt^(p+1)) and stays nonzero for all AVF variants.
+        dts = (2e-3, 1e-3, 5e-4)
+        for (meth, expected_rate) in (
+            (AverageVectorField(), 3),
+            (AverageVectorField3(), 4),
+            (AverageVectorField4(), 5))
+            pds = [poisson_defect(Integrator(sys.flow1, meth, d; û₀ = u0), copy(u0))
+                   for d in dts]
+            @test all(>(1e-10), pds)
+            rate = log2(pds[end - 1] / pds[end])
+            @test (expected_rate - 0.25) < rate < (expected_rate + 0.25)
+        end
+
+        # AverageVectorField4 is time-symmetric (Φ_{-Δt} ∘ Φ_{Δt} = id); AverageVectorField3 is not.
+        dt_sym = 1e-2
+        u_avf4 = copy(u0)
+        integrate_step!(u_avf4, Integrator(sys.flow1, AverageVectorField4(), dt_sym; û₀ = u0))
+        integrate_step!(u_avf4, Integrator(sys.flow1, AverageVectorField4(), -dt_sym; û₀ = u0))
+        @test maximum(abs, u_avf4 .- u0) < 1e-13
+
+        u_avf3 = copy(u0)
+        integrate_step!(u_avf3, Integrator(sys.flow1, AverageVectorField3(), dt_sym; û₀ = u0))
+        integrate_step!(u_avf3, Integrator(sys.flow1, AverageVectorField3(), -dt_sym; û₀ = u0))
+        @test maximum(abs, u_avf3 .- u0) > 1e-7
+
+        # Quadrature nodes are constructed in the state's precision so BigFloat steps
+        # conserve energy far below Float64 precision.
+        τ1, τ2 = GeometricBrackets._avf_nodes(BigFloat)
+        @test τ1 isa BigFloat && τ2 isa BigFloat
+        @test abs(τ1 + τ2 - one(BigFloat)) < BigFloat(1e-70)
+        @test abs((τ2 - τ1)^2 - inv(BigFloat(3))) < BigFloat(1e-70)
+
+        s_big = SplineSpace(UniformMesh(12, BigFloat(2) * BigFloat(pi)), 3)
+        f_big = HamiltonianFlow(s_big, kdv_bracket_1(s_big), KdVHamiltonian1{BigFloat}())
+        u_big0 = project(s_big, x -> cos(x))
+        H0_big = hamiltonian(f_big, u_big0)
+        for meth in (AverageVectorField(), AverageVectorField3(), AverageVectorField4())
+            integ_big = Integrator(f_big, meth, BigFloat(1e-2); û₀ = u_big0)
+            u_big = copy(u_big0)
+            integrate_step!(u_big, integ_big)
+            @test u_big != u_big0
+            rel_err = abs(hamiltonian(f_big, u_big) - H0_big) / abs(H0_big)
+            @test rel_err < BigFloat(1e-50)
+        end
+    end
+
+    @testset "$(rpad("isenergypreserving dispatches on method and bracket",76))" begin
+        ch = CamassaHolmSystem(s)
+        miura = MiuraSystem(s)
+        Λ = Matrix{Float64}(I, nbasis(s), nbasis(s))
+        mflow = MetriplecticFlow(s, sys.bracket1, ProjectorBracket(s, Λ), sys.H2,
+            QuadraticHamiltonian(Matrix(stiffness_matrix(s))))
+        f_sextic = HamiltonianFlow(s, sys.bracket1, _SexticTestHamiltonian())
+        f_kdv3 = HamiltonianFlow(s, sys.bracket1, KdVHamiltonian3())
+        f_gauged = HamiltonianFlow(s, sys.bracket1, burgers_casimir(s))
+
+        for meth in (AverageVectorField(), AverageVectorField3(), AverageVectorField4())
+            @test GeometricBrackets.isenergypreserving(meth, sys.flow1)
+            @test GeometricBrackets.isenergypreserving(meth, miura.flow)
+            @test GeometricBrackets.isenergypreserving(meth, ch.flow1)
+            @test GeometricBrackets.isenergypreserving(meth, f_kdv3)
+            @test !GeometricBrackets.isenergypreserving(meth, f_sextic)
+            @test !GeometricBrackets.isenergypreserving(meth, f_gauged)
+            @test !GeometricBrackets.isenergypreserving(meth, sys.flow2)
+            @test !GeometricBrackets.isenergypreserving(meth, ch.flow2)
+            @test !GeometricBrackets.isenergypreserving(meth, mflow)
+        end
+
+        for meth in (Gonzalez(), GonzalezMass())
+            @test GeometricBrackets.isenergypreserving(meth, sys.flow1)
+            @test GeometricBrackets.isenergypreserving(meth, sys.flow2)
+            @test GeometricBrackets.isenergypreserving(meth, miura.flow)
+            @test !GeometricBrackets.isenergypreserving(meth, mflow)
+        end
+
+        @test !GeometricBrackets.isenergypreserving(ImplicitMidpoint(), sys.flow1)
+        @test GeometricBrackets.isenergypreserving(ImplicitMidpoint(), sys.flow2)
+        @test GeometricBrackets.isenergypreserving(ImplicitMidpoint(), ch.flow2)
+        @test !GeometricBrackets.isenergypreserving(ImplicitMidpoint(), miura.flow)
+
+        for meth in (ExplicitEuler(), RungeKutta4())
+            @test !GeometricBrackets.isenergypreserving(meth, sys.flow1)
+            @test !GeometricBrackets.isenergypreserving(meth, sys.flow2)
+        end
+
+        # Non-antisymmetric ConstantBracket(I) is rejected by every bracket-based rule.
+        f_sym_quad = HamiltonianFlow(s, ConstantBracket(Λ), QuadraticHamiltonian(Λ))
+        f_sym_ch1 = HamiltonianFlow(s, ConstantBracket(Λ), CamassaHolmHamiltonian1(s))
+        for meth in (AverageVectorField(), AverageVectorField3(), AverageVectorField4(),
+            Gonzalez(), GonzalezMass(), ImplicitMidpoint())
+            @test !GeometricBrackets.isenergypreserving(meth, f_sym_quad)
+        end
+        @test !GeometricBrackets.isenergypreserving(ImplicitMidpoint(), f_sym_ch1)
+
+        @test GeometricBrackets.isenergypreserving(
+            ProjectionMethod(ImplicitMidpoint(), (sys.H1, sys.H2)), sys.flow1)
+        @test !GeometricBrackets.isenergypreserving(
+            ProjectionMethod(ImplicitMidpoint(), (sys.H2,)), sys.flow1)
+        # Freshly constructed array-holding Hamiltonians match structurally.
+        @test GeometricBrackets.isenergypreserving(
+            ProjectionMethod(ImplicitMidpoint(), (QuadraticHamiltonian(copy(mass_matrix(s))),)),
+            sys.flow2)
+        @test GeometricBrackets.isenergypreserving(
+            ProjectionMethod(ImplicitMidpoint(), (CamassaHolmHamiltonian1(s),)), ch.flow2)
+        @test GeometricBrackets.isenergypreserving(
+            ProjectionMethod(ImplicitMidpoint(), (CamassaHolmHamiltonian2(s),)), ch.flow1)
+        @test !GeometricBrackets.isenergypreserving(
+            ProjectionMethod(ImplicitMidpoint(), (CamassaHolmHamiltonian2(s),)), ch.flow2)
+    end
+
     @testset "$(rpad("implicit midpoint IS a Poisson map, AVF is not",76))" begin
         # P¹ is constant, so implicit midpoint is the Cayley transform of P¹ times a
         # symmetric matrix, which preserves P¹ exactly. Ge-Marsden then says no method can
         # be both this and exactly energy-preserving.
         mid = Integrator(sys.flow1, ImplicitMidpoint(), 2e-3)
         avf = Integrator(sys.flow1, AverageVectorField(), 2e-3)
+        avf3 = Integrator(sys.flow1, AverageVectorField3(), 2e-3)
+        avf4 = Integrator(sys.flow1, AverageVectorField4(), 2e-3)
         dgr = Integrator(sys.flow1, Gonzalez(), 2e-3)
         eul = Integrator(sys.flow1, ExplicitEuler(), 2e-3)
         @test poisson_defect(mid, copy(u0)) < 1e-13
         @test poisson_defect(avf, copy(u0)) > 1e-7
+        @test poisson_defect(avf3, copy(u0)) > 1e-7
+        @test poisson_defect(avf4, copy(u0)) > 1e-7
         @test poisson_defect(dgr, copy(u0)) > 1e-9
         @test poisson_defect(eul, copy(u0)) > 1e-2
     end
@@ -199,7 +520,8 @@ end
         # step -- it is a performance substitution, not a different method.
         lu_newton = Newton(; linsolve = LUFactorization())
         qr_newton = Newton(; linsolve = QRFactorization())
-        for meth in (ImplicitMidpoint(), AverageVectorField(), Gonzalez())
+        for meth in (ImplicitMidpoint(), AverageVectorField(), AverageVectorField3(),
+            AverageVectorField4(), Gonzalez())
             a = copy(u0)
             b = copy(u0)
             integrate_step!(a, Integrator(sys.flow1, meth, 1e-3; solver = lu_newton))
@@ -301,9 +623,10 @@ end
     @testset "$(rpad("the mixed formulation refuses what it cannot do",76))" begin
         # Only ImplicitMidpoint is implemented: AverageVectorField needs one auxiliary per
         # quadrature node and the discrete-gradient methods carry a rank-one term.
-        for meth in (AverageVectorField(), Gonzalez(), GonzalezMass())
-            @test_throws ArgumentError Integrator(sys.flow2, meth, 1e-3;
-                formulation = :mixed)
+        for meth in (AverageVectorField(), AverageVectorField3(), AverageVectorField4(),
+            Gonzalez(), GonzalezMass())
+            @test_throws r"^ArgumentError: formulation = :mixed is implemented for ImplicitMidpoint only" Integrator(
+                sys.flow2, meth, 1e-3; formulation = :mixed)
         end
         # and only an AffineBracket: the others store the sandwiched Minv*K*Minv, so the
         # weak-form block cannot be recovered

@@ -9,7 +9,8 @@ Three properties are in play, and no method has all three.
 | method | Poisson map | generating `H` | mass |
 |:--|:--|:--|:--|
 | [`ImplicitMidpoint`](@ref) | yes, for a constant bracket | only if `H` is quadratic | yes |
-| [`AverageVectorField`](@ref) | no | yes, for a constant bracket | yes |
+| [`AverageVectorField`](@ref) | no | yes, for a constant bracket and polynomial `H` of degree ``\le 4`` | yes |
+| [`AverageVectorField3`](@ref), [`AverageVectorField4`](@ref) | no | yes, for a constant bracket and polynomial `H` of degree ``\le 4`` | yes |
 | [`Gonzalez`](@ref), [`GonzalezMass`](@ref) | no | yes, for any `H` | yes |
 | [`ExplicitEuler`](@ref), [`RungeKutta4`](@ref) | no | no | yes |
 | [`ProjectionMethod`](@ref) | no | yes, by construction | only if asked for |

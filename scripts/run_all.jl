@@ -27,6 +27,7 @@ const SCRIPTS = [
     "verify_kdv_discrete.jl",
     "verify_kdv_semidiscrete.jl",
     "verify_kdv_timedisc.jl",
+    "verify_kdv_avf4.jl",
     "verify_kdv_jacobi_family.jl",
     "verify_kdv_aliasing.jl",
     "verify_kdv_miura.jl",
