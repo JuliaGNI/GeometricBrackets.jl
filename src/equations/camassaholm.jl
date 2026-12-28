@@ -243,15 +243,7 @@ end
 
 function hessian_directional(
         H::CamassaHolmHamiltonian2, s::DiscreteSpace, m̂::AbstractVector, v::AbstractVector)
-    vu = velocity(H.helmholtz, v)
-    vh = field(s, vu, 0)
-    vx = field(s, vu, 1)
-    Hu = 3 .* weighted_matrix(s, vh, 0, 0) .+
-         weighted_matrix(s, vx, 0, 1) .+ weighted_matrix(s, vx, 1, 0) .+
-         weighted_matrix(s, vh, 1, 1)
-    Hu = (Hu + Hu') / 2
-    B = H.helmholtz.M * (H.helmholtz.Afact \ Hu) * (H.helmholtz.Afact \ H.helmholtz.M)
-    (B + B') / 2
+    hessian(H, s, v)
 end
 
 @doc raw"""
