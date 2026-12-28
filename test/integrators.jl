@@ -60,6 +60,26 @@ function GeometricBrackets.jacobian(::_LowerBoundaryFlow, u::AbstractVector)
     Matrix(Diagonal(sqrt.(u) .* u .^ 2 .+ u))
 end
 
+# Custom Hamiltonian with Hessian `1 + u` restricted to `u ≥ 0` (exact derivative is `1`).
+struct _NonNegLinearHessianHamiltonian <: DiscreteHamiltonian{Float64} end
+function GeometricBrackets.hessian(
+        ::_NonNegLinearHessianHamiltonian, ::DiscreteSpace, u::AbstractVector)
+    any(<(0), u) && throw(DomainError(u, "requires u >= 0"))
+    Matrix(Diagonal(1 .+ u))
+end
+
+# Custom flow with `J(u) = 2u` restricted to a closed interval `[lo, hi]`.
+struct _BoxDomainFlow{ST <: DiscreteSpace{Float64}} <: AbstractFlow{Float64}
+    space::ST
+    lo::Float64
+    hi::Float64
+end
+GeometricBrackets.space(f::_BoxDomainFlow) = f.space
+function GeometricBrackets.jacobian(f::_BoxDomainFlow, u::AbstractVector)
+    all(x -> f.lo <= x <= f.hi, u) || throw(DomainError(u, "outside [$(f.lo), $(f.hi)]"))
+    Matrix(Diagonal(2 .* u))
+end
+
 @testset "$(rpad("Integrator Tests",80))" begin
     s = SplineSpace(UniformMesh(20, 2π), 3)
     sys = KdVSystem(s)
@@ -238,6 +258,22 @@ end
         vb = [0.7, 1.3]
         Dbnd = GeometricBrackets.jacobian_directional(bflow, xb, vb)
         @test Dbnd ≈ Matrix(Diagonal([(1.0) * vb[1], (2.5 + 1.0) * vb[2]])) atol = 1e-6
+
+        # Near-boundary refinement stops before cancellation degrades a smooth stencil.
+        Dlin = GeometricBrackets.hessian_directional(
+            _NonNegLinearHessianHamiltonian(), s, [1e-7], [1.0])
+        @test abs(Dlin[1, 1] - 1.0) < 1e-8
+
+        # Tiny sub-eps domains `[0, 1e-16]` (positive one-sided) and `[-1e-16, 0]` (negative
+        # one-sided) succeed below unit-scale `eps(Float64)`; an isolated-point domain throws.
+        Dpos = GeometricBrackets.jacobian_directional(
+            _BoxDomainFlow(s, 0.0, 1e-16), [0.0], [1.0])
+        @test Dpos ≈ [2.0;;] atol = 1e-12
+        Dneg = GeometricBrackets.jacobian_directional(
+            _BoxDomainFlow(s, -1e-16, 0.0), [0.0], [1.0])
+        @test Dneg ≈ [2.0;;] atol = 1e-12
+        @test_throws r"^DomainError with 0\.0:\nfinite-difference perturbation left the domain on both sides of coordinate 1" GeometricBrackets.jacobian_directional(
+            _BoxDomainFlow(s, 0.0, 0.0), [0.0], [1.0])
     end
 
     @testset "$(rpad("AverageVectorField3 and AverageVectorField4 Jacobians and orders",76))" begin
@@ -332,7 +368,7 @@ end
         f_big = HamiltonianFlow(s_big, kdv_bracket_1(s_big), KdVHamiltonian1{BigFloat}())
         u_big0 = project(s_big, x -> cos(x))
         H0_big = hamiltonian(f_big, u_big0)
-        for meth in (AverageVectorField3(), AverageVectorField4())
+        for meth in (AverageVectorField(), AverageVectorField3(), AverageVectorField4())
             integ_big = Integrator(f_big, meth, BigFloat(1e-2); û₀ = u_big0)
             u_big = copy(u_big0)
             integrate_step!(u_big, integ_big)
@@ -380,6 +416,15 @@ end
             @test !GeometricBrackets.isenergypreserving(meth, sys.flow1)
             @test !GeometricBrackets.isenergypreserving(meth, sys.flow2)
         end
+
+        # Non-antisymmetric ConstantBracket(I) is rejected by every bracket-based rule.
+        f_sym_quad = HamiltonianFlow(s, ConstantBracket(Λ), QuadraticHamiltonian(Λ))
+        f_sym_ch1 = HamiltonianFlow(s, ConstantBracket(Λ), CamassaHolmHamiltonian1(s))
+        for meth in (AverageVectorField(), AverageVectorField3(), AverageVectorField4(),
+            Gonzalez(), GonzalezMass(), ImplicitMidpoint())
+            @test !GeometricBrackets.isenergypreserving(meth, f_sym_quad)
+        end
+        @test !GeometricBrackets.isenergypreserving(ImplicitMidpoint(), f_sym_ch1)
 
         @test GeometricBrackets.isenergypreserving(
             ProjectionMethod(ImplicitMidpoint(), (sys.H1, sys.H2)), sys.flow1)

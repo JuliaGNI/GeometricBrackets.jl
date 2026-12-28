@@ -61,7 +61,7 @@ function _fd_directional(eval_fn::F, û::AbstractVector, v::AbstractVector) wher
         um = convert(T, û[m])
         scale = max(one(RT), abs(um))
         h = step_scale * scale
-        h_min = 16 * eps(RT) * scale
+        h_min = iszero(um) ? zero(RT) : 16 * eps(abs(um))
 
         x .= û
         x[m] = um + h
@@ -79,26 +79,34 @@ function _fd_directional(eval_fn::F, û::AbstractVector, v::AbstractVector) wher
         # fall back to a one-sided difference on the valid side.
         h_try = h
         central_ok = false
-        while h_try > h_min
+        for _ in 1:64
             h_try /= 4
+            (h_try > h_min && um + h_try != um && um - h_try != um) || break
             x[m] = um + h_try
             jp_try = _fd_eval(eval_fn, x, v)
             x[m] = um - h_try
             jm_try = _fd_eval(eval_fn, x, v)
             if jp_try !== nothing && jm_try !== nothing
-                # `h_try` just cleared the boundary; step further inside to keep boundary
-                # curvature error small while staying above round-off.
-                h_opt = min(h_try / 4, max(h_try * step_scale, 16 * h_min))
-                if h_opt > h_min
-                    x[m] = um + h_opt
-                    jp_opt = _fd_eval(eval_fn, x, v)
-                    x[m] = um - h_opt
-                    jm_opt = _fd_eval(eval_fn, x, v)
-                    if jp_opt !== nothing && jm_opt !== nothing
-                        jp_try, jm_try, h_try = jp_opt, jm_opt, h_opt
-                    end
+                # Refine by halving only while successive central estimates converge;
+                # stop as soon as round-off cancellation begins to grow.
+                d_best = (jp_try .- jm_try) ./ (2 * h_try)
+                prev_diff = RT(Inf)
+                h_ref = h_try
+                for _ in 1:16
+                    h_ref /= 2
+                    (h_ref > h_min && um + h_ref != um && um - h_ref != um) || break
+                    x[m] = um + h_ref
+                    jp_ref = _fd_eval(eval_fn, x, v)
+                    x[m] = um - h_ref
+                    jm_ref = _fd_eval(eval_fn, x, v)
+                    (jp_ref === nothing || jm_ref === nothing) && break
+                    d_ref = (jp_ref .- jm_ref) ./ (2 * h_ref)
+                    diff = maximum(abs, d_ref .- d_best)
+                    (iszero(diff) || diff >= prev_diff) && break
+                    d_best = d_ref
+                    prev_diff = diff
                 end
-                D[:, m] .= (jp_try .- jm_try) ./ (2 * h_try)
+                D[:, m] .= d_best
                 central_ok = true
                 break
             end
@@ -111,7 +119,8 @@ function _fd_directional(eval_fn::F, û::AbstractVector, v::AbstractVector) wher
         end
         h_one = one_sided_scale * scale
         done = false
-        while h_one > h_min
+        for _ in 1:64
+            (h_one > h_min && (um + h_one != um || um - h_one != um)) || break
             x[m] = um + h_one
             jp_one = _fd_eval(eval_fn, x, v)
             if jp_one !== nothing

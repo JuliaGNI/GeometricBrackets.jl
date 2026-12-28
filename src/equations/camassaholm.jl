@@ -179,8 +179,8 @@ function _same_hamiltonian(a::CamassaHolmHamiltonian1, b::CamassaHolmHamiltonian
 end
 
 function isenergypreserving(::ImplicitMidpoint,
-        ::HamiltonianFlow{<:Any, <:Any, <:DiscreteBracket, <:CamassaHolmHamiltonian1})
-    true
+        f::HamiltonianFlow{<:Any, <:Any, <:DiscreteBracket, <:CamassaHolmHamiltonian1})
+    _isantisymmetric_bracket(f.bracket)
 end
 
 @doc raw"""

@@ -273,13 +273,16 @@ tolerance and round-off) by structure.
 
   - [`AverageVectorField`](@ref), [`AverageVectorField3`](@ref) and
     [`AverageVectorField4`](@ref): `true` only when `flow` is a [`HamiltonianFlow`](@ref)
-    with a [`ConstantBracket`](@ref) and a Hamiltonian whose gradient is integrated exactly
-    by the two-point Gauß-Legendre rule (built-in polynomial Hamiltonians of degree at most
-    four; unknown custom Hamiltonians return `false`), and `false` for state-dependent
-    brackets (such as the second KdV bracket) or metriplectic flows.
-  - [`Gonzalez`](@ref) and [`GonzalezMass`](@ref): `true` for any [`HamiltonianFlow`](@ref).
-  - [`ImplicitMidpoint`](@ref): `true` for a [`HamiltonianFlow`](@ref) with a quadratic
-    Hamiltonian ([`QuadraticHamiltonian`](@ref) or [`CamassaHolmHamiltonian1`](@ref)).
+    with an antisymmetric [`ConstantBracket`](@ref) and a Hamiltonian whose gradient is
+    integrated exactly by the two-point Gauß-Legendre rule (built-in polynomial Hamiltonians
+    of degree at most four; unknown custom Hamiltonians return `false`), and `false` for
+    state-dependent brackets (such as the second KdV bracket) or metriplectic flows.
+  - [`Gonzalez`](@ref) and [`GonzalezMass`](@ref): `true` for a [`HamiltonianFlow`](@ref)
+    with an antisymmetric bracket ([`AffineBracket`](@ref), [`GaugedBracket`](@ref),
+    [`MiuraBracket`](@ref), or an antisymmetric [`ConstantBracket`](@ref)).
+  - [`ImplicitMidpoint`](@ref): `true` for a [`HamiltonianFlow`](@ref) with an antisymmetric
+    bracket and a quadratic Hamiltonian ([`QuadraticHamiltonian`](@ref) or
+    [`CamassaHolmHamiltonian1`](@ref)).
   - [`ProjectionMethod`](@ref): `true` when the generating Hamiltonian of `flow` appears in
     `method.invariants`.
 
@@ -287,17 +290,30 @@ tolerance and round-off) by structure.
 """
 isenergypreserving(::IntegratorMethod, ::AbstractFlow) = false
 
+_isantisymmetric_bracket(::DiscreteBracket) = false
+_isantisymmetric_bracket(::Union{AffineBracket, GaugedBracket, MiuraBracket}) = true
+function _isantisymmetric_bracket(b::ConstantBracket{T}) where {T}
+    P = b.P
+    isempty(P) && return true
+    RT = float(real(T))
+    nrm = maximum(abs, P)
+    tol = max(convert(RT, 1e-12), 64 * eps(RT)) * max(one(RT), nrm)
+    return maximum(abs, P .+ P') <= tol
+end
+
 function isenergypreserving(
         ::Union{AverageVectorField, AverageVectorField3, AverageVectorField4},
         f::HamiltonianFlow{<:Any, <:Any, <:ConstantBracket})
-    _avf_quadrature_exact(f.hamiltonian)
+    _isantisymmetric_bracket(f.bracket) && _avf_quadrature_exact(f.hamiltonian)
 end
 
-isenergypreserving(::DiscreteGradient, ::HamiltonianFlow) = true
+function isenergypreserving(::DiscreteGradient, f::HamiltonianFlow)
+    _isantisymmetric_bracket(f.bracket)
+end
 
 function isenergypreserving(::ImplicitMidpoint,
-        ::HamiltonianFlow{<:Any, <:Any, <:DiscreteBracket, <:QuadraticHamiltonian})
-    true
+        f::HamiltonianFlow{<:Any, <:Any, <:DiscreteBracket, <:QuadraticHamiltonian})
+    _isantisymmetric_bracket(f.bracket)
 end
 
 function isenergypreserving(m::ProjectionMethod, f::HamiltonianFlow)
@@ -574,20 +590,24 @@ function residual_jacobian!(j, ::ImplicitMidpoint, f::AbstractFlow, un, y, Δt)
 end
 
 function residual!(r, ::AverageVectorField, f::AbstractFlow, un, y, Δt)
+    T = eltype(r)
+    half_dt = convert(T, Δt) / 2
     r .= y .- un
-    for τ in AVF_NODES
-        r .-= (Δt / 2) .* vectorfield(f, un .+ τ .* (y .- un))
+    for τ in _avf_nodes(T)
+        r .-= half_dt .* vectorfield(f, un .+ τ .* (y .- un))
     end
     return r
 end
 
 function residual_jacobian!(j, ::AverageVectorField, f::AbstractFlow, un, y, Δt)
-    fill!(j, 0)
-    for τ in AVF_NODES
-        j .-= (Δt * τ / 2) .* jacobian(f, un .+ τ .* (y .- un))
+    T = eltype(j)
+    half_dt = convert(T, Δt) / 2
+    fill!(j, zero(T))
+    for τ in _avf_nodes(T)
+        j .-= (half_dt * τ) .* jacobian(f, un .+ τ .* (y .- un))
     end
     @inbounds for i in axes(j, 1)
-        j[i, i] += 1
+        j[i, i] += one(T)
     end
     return j
 end
@@ -924,12 +944,14 @@ function residual_jacobian_initial(::ImplicitMidpoint, f::AbstractFlow, un, y, �
 end
 
 function residual_jacobian_initial(::AverageVectorField, f::AbstractFlow, un, y, Δt)
+    T = float(promote_type(eltype(un), eltype(y), typeof(Δt)))
+    half_dt = convert(T, Δt) / 2
     N = length(un)
-    J = zeros(eltype(un), N, N)
-    for τ in AVF_NODES
-        J .-= (Δt * (1 - τ) / 2) .* jacobian(f, un .+ τ .* (y .- un))
+    J = zeros(T, N, N)
+    for τ in _avf_nodes(T)
+        J .-= (half_dt * (one(T) - τ)) .* jacobian(f, un .+ τ .* (y .- un))
     end
-    J - I
+    return J - I
 end
 
 function residual_jacobian_initial(m::_CorrectedAVF, f::AbstractFlow, un, y, Δt)
