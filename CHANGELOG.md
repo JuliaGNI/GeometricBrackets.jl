@@ -5,7 +5,33 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.1] — 2026-12-28
+
+### Added
+
+- **Add the `GeometricBracketsEquationsExt` weak-dependency extension for `GeometricEquations`.**
+  Loading `GeometricEquations` extends `PoissonODEProblem(flow::HamiltonianFlow, ...)` and
+  `MetriplecticODEProblem(flow::MetriplecticFlow, ...)` with analytic derivative hooks (`∇H`,
+  `∇S`, `v`, `hessian`, `hessian_H`, `hessian_S`, `poisson_directional`, `metric_directional`,
+  `jacobian`), Morrison sign conversion (`-entropy`, `-∇S`, `-hessian_S` with un-negated
+  `metric` and `metric_directional`), purely dissipative two-argument dispatch with `:H` merged
+  into `invariants` when `flow.bracket === nothing`, alias-safe callbacks, and upfront
+  initial-state dimension validation, while keeping `GeometricEquations` out of `[deps]`.
+- **Declare `bracket_directional` and `GaugedCasimir` `public` (not exported).**
+  Package extensions and downstream callers can reference them explicitly without expanding
+  `GeometricBrackets`'s exports.
+- The manual has a page on discrete commutators, in the section "Discrete Lie-Poisson brackets".
+  For discontinuous linear elements on a periodic mesh it shows, in exact arithmetic, that the
+  interior term of the commutator satisfies the Jacobi identity and its sum with a central flux
+  does not. It also gives a family of brackets that couple the cells and satisfy the identity,
+  and states what the family loses in consistency.
+- Add `scripts/verify_kdv_bea_bound.jl` (registered in `scripts/run_all.jl`) evaluating the
+  Hairer–Lubich (1997) Theorem 1 and Reich (1999) Theorem 2 backward-error small parameters on
+  the semi-discrete Galerkin KdV vector field $f_1$ across the plateau table and resolved-run
+  resolutions, with exact two-sided polydisc bounds and $N^3$ scaling checks.
+- Add `test/quality/explicit_imports.jl` running `ExplicitImports.test_explicit_imports` on
+  `GeometricBrackets` with `no_implicit_imports = false` and an explicit ignore list for
+  non-public qualified accesses.
 
 ### Changed
 
@@ -25,20 +51,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the bare `@allocated(zeros(DT, N, N))` call, filtering out stray runtime allocations. Unit tests
   in `test/poisson_tensors.jl` cover `min_allocated`. No source code changes.
 
-### Added
+### Fixed
 
-- The manual has a page on discrete commutators, in the section "Discrete Lie-Poisson brackets".
-  For discontinuous linear elements on a periodic mesh it shows, in exact arithmetic, that the
-  interior term of the commutator satisfies the Jacobi identity and its sum with a central flux
-  does not. It also gives a family of brackets that couple the cells and satisfy the identity,
-  and states what the family loses in consistency.
-- Add `scripts/verify_kdv_bea_bound.jl` (registered in `scripts/run_all.jl`) evaluating the
-  Hairer–Lubich (1997) Theorem 1 and Reich (1999) Theorem 2 backward-error small parameters on
-  the semi-discrete Galerkin KdV vector field $f_1$ across the plateau table and resolved-run
-  resolutions, with exact two-sided polydisc bounds and $N^3$ scaling checks.
-- Add `test/quality/explicit_imports.jl` running `ExplicitImports.test_explicit_imports` on
-  `GeometricBrackets` with `no_implicit_imports = false` and an explicit ignore list for
-  non-public qualified accesses.
+- **`miura_invert` catches only `LinearAlgebra.SingularException` and
+  `LinearAlgebra.LAPACKException` during its Newton solve and rethrows every other exception.**
+  Previously, a bare `catch` turned unexpected failures such as `MethodError` or
+  `InterruptException` into a silent `nothing` return value (K11).
 
 ## [0.5.0] — 2026-12-18
 
