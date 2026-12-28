@@ -120,6 +120,12 @@ function hessian(::KdVHamiltonian1, s::DiscreteSpace, û::AbstractVector)
     (H + H') / 2
 end
 
+function hessian_directional(
+        ::KdVHamiltonian1, s::DiscreteSpace, û::AbstractVector, v::AbstractVector)
+    H = -6 .* weighted_matrix(s, field(s, v, 0), 0, 0)
+    (H + H') / 2
+end
+
 @doc raw"""
     KdVHamiltonian2(space)
 
@@ -486,6 +492,15 @@ function hessian(H::MiuraHamiltonian, s::DiscreteSpace, v̂::AbstractVector)
     # ∂²û/∂v̂∂v̂, which is -2 M⁻¹T for û = -(v² + v_x)
     H = L' * mass_matrix(s) * L .- 2 .* weighted_matrix(s, field(s, û), 0, 0)
     (H + H') / 2
+end
+
+function hessian_directional(
+        ::MiuraHamiltonian, s::DiscreteSpace, v̂::AbstractVector, w::AbstractVector)
+    L = miura_derivative(s, v̂)
+    Bw = miura_moment_matrix(s, w)
+    BLw = miura_moment_matrix(s, L * w)
+    D = -2 .* (BLw .+ L' * Bw .+ Bw * L)
+    (D + D') / 2
 end
 
 @doc raw"""

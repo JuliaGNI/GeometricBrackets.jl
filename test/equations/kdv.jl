@@ -99,10 +99,12 @@ using Test
         @test drift(mid1, :H2) < 1e-4
         @test absolute_drift(mid1, :C0) < 1e-12    # mass exact
 
-        avf1 = run(sys.flow1, AverageVectorField())
-        @test drift(avf1, :H1) < 1e-11             # energy-exact on a constant bracket
-        @test drift(avf1, :H2) > 1e-8              # but the OTHER Hamiltonian still drifts
-        @test absolute_drift(avf1, :C0) < 1e-12
+        for meth in (AverageVectorField(), AverageVectorField3(), AverageVectorField4())
+            avf1 = run(sys.flow1, meth)
+            @test drift(avf1, :H1) < 1e-11         # energy-exact on a constant bracket
+            @test drift(avf1, :H2) > 1e-8          # but the OTHER Hamiltonian still drifts
+            @test absolute_drift(avf1, :C0) < 1e-12
+        end
 
         for m in (Gonzalez(), GonzalezMass())
             dg = run(sys.flow1, m)
@@ -115,12 +117,30 @@ using Test
         @test drift(mid2, :H1) > 1e-4              # severe loss of the other one
         @test absolute_drift(mid2, :C0) < 1e-12
 
-        # AVF on the SECOND flow loses H₂: its energy identity needs a CONSTANT structure
-        # matrix, and the average of the product is not the product of the averages.
+        # AVF and its higher-order variants lose H₂ on the SECOND flow: their energy
+        # identity needs a CONSTANT structure matrix, and the average of the product is
+        # not the product of the averages.
         avf2 = run(sys.flow2, AverageVectorField())
         @test drift(avf2, :H2) > 1e-9
         @test drift(avf2, :H2) < 1e-4
         @test absolute_drift(avf2, :C0) < 1e-12
+
+        avf3_2 = run(sys.flow2, AverageVectorField3())
+        @test drift(avf3_2, :H2) > 1e-9
+        @test drift(avf3_2, :H2) < 1e-5
+        @test absolute_drift(avf3_2, :C0) < 1e-12
+
+        avf4_2 = run(sys.flow2, AverageVectorField4())
+        @test drift(avf4_2, :H2) > 1e-10
+        @test drift(avf4_2, :H2) < 1e-6
+        @test absolute_drift(avf4_2, :C0) < 1e-12
+
+        # On the Miura flow P¹ is constant and H̃ is quartic: AVF4 holds H₂ to round-off.
+        miura = MiuraSystem(s)
+        v0 = project(s, miura_initial_v(2π))
+        tm = integrate(miura, Integrator(miura.flow, AverageVectorField4(), 1e-3; û₀ = v0),
+            v0, 200; stride = 10)
+        @test drift(tm, :H2) < 1e-11
     end
 
     @testset "$(rpad("the mass is free, even for explicit Euler",76))" begin

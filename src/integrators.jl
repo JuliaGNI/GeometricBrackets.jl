@@ -13,6 +13,7 @@ all three:
 |:--|:--|:--|:--|
 | [`ImplicitMidpoint`](@ref) | yes, for a constant bracket | only if `H` is quadratic | yes |
 | [`AverageVectorField`](@ref) | no | yes, for a constant bracket | yes |
+| [`AverageVectorField3`](@ref), [`AverageVectorField4`](@ref) | no | yes, for a constant bracket | yes |
 | [`Gonzalez`](@ref), [`GonzalezMass`](@ref) | no | yes, for any `H` | yes |
 | [`ExplicitEuler`](@ref), [`RungeKutta4`](@ref) | no | no | yes |
 | [`ProjectionMethod`](@ref) | no | yes, by construction | only if asked for |
@@ -120,6 +121,54 @@ struct AverageVectorField <: IntegratorMethod end
 const AVF_NODES = (0.5 - sqrt(3.0) / 6.0, 0.5 + sqrt(3.0) / 6.0)
 
 @doc raw"""
+    AverageVectorField3()
+    AverageVectorField4()
+
+Higher-order energy-preserving variants of the average vector field method (Quispel and
+McLaren, *J. Phys. A: Math. Theor.* **41** (2008) 045206, doi `10.1088/1751-8113/41/4/045206`),
+
+```math
+\hat{u}^{n+1} = \hat{u}^n + \Delta t
+    \left( \mathbb{I} - \tfrac{1}{12} \Delta t^2 J(\hat{x})^2 \right)
+    \int_0^1 f\!\left( \hat{u}^n + \tau \, \Delta \hat{u} \right) d\tau ,
+```
+
+with ``J(\hat{x}) = Df(\hat{x})`` and the same exact two-point Gauß-Legendre rule
+(`AVF_NODES`) for the averaged field. The two singletons differ in the evaluation point
+``\hat{x}``:
+
+  - `AverageVectorField3` takes ``\hat{x} = \hat{u}^n`` (third order);
+  - `AverageVectorField4` takes ``\hat{x} = \tfrac{1}{2}(\hat{u}^n + \hat{u}^{n+1})``
+    (fourth order, time-symmetric).
+
+For a **constant** antisymmetric structure matrix ``\mathbb{P}``, ``J = \mathbb{P} H''``
+makes ``J(\hat{x})^2 \mathbb{P} = \mathbb{P} H'' \mathbb{P} H'' \mathbb{P}`` antisymmetric
+at any ``\hat{x}``, so contracting the increment with the averaged gradient
+``\bar{g}`` vanishes identically and the generating Hamiltonian is conserved to Newton
+tolerance. Because the increment still lies in ``\operatorname{range}(\mathbb{P})``, the
+mass Casimir is also conserved to round-off.
+
+[`GeometricBrackets.isenergypreserving`](@ref) dispatches on the flow's bracket type to
+report this restriction: it returns `true` for a [`HamiltonianFlow`](@ref) carrying a
+[`ConstantBracket`](@ref) and `false` otherwise.
+
+!!! warning "Not energy-preserving for a variable structure matrix"
+    As for [`AverageVectorField`](@ref), exact energy conservation requires a constant
+    structure matrix ``\mathbb{P}``. On the second KdV flow, where ``\mathbb{P}^2(\hat{u})``
+    depends on the state, both variants lose ``H_2``; use [`Gonzalez`](@ref) or
+    [`ImplicitMidpoint`](@ref) there instead.
+"""
+struct AverageVectorField3 <: IntegratorMethod end
+
+@doc (@doc AverageVectorField3)
+struct AverageVectorField4 <: IntegratorMethod end
+
+const _CorrectedAVF = Union{AverageVectorField3, AverageVectorField4}
+
+_avf_point(::AverageVectorField3) = 0
+_avf_point(::AverageVectorField4) = 1 // 2
+
+@doc raw"""
     Gonzalez()
     GonzalezMass()
 
@@ -203,6 +252,43 @@ struct ProjectionMethod{MT <: IntegratorMethod, IT} <: IntegratorMethod
 end
 
 isexplicit(m::ProjectionMethod) = isexplicit(m.base)
+
+@doc raw"""
+    GeometricBrackets.isenergypreserving(method, flow)
+
+Whether `method` conserves the generating Hamiltonian of `flow` exactly (up to Newton
+tolerance and round-off) by structure.
+
+  - [`AverageVectorField`](@ref), [`AverageVectorField3`](@ref) and
+    [`AverageVectorField4`](@ref): `true` only when `flow` is a [`HamiltonianFlow`](@ref)
+    with a [`ConstantBracket`](@ref), and `false` for state-dependent brackets (such as the
+    second KdV bracket) or metriplectic flows.
+  - [`Gonzalez`](@ref) and [`GonzalezMass`](@ref): `true` for any [`HamiltonianFlow`](@ref).
+  - [`ImplicitMidpoint`](@ref): `true` for a [`HamiltonianFlow`](@ref) with a quadratic
+    Hamiltonian ([`QuadraticHamiltonian`](@ref) or [`CamassaHolmHamiltonian1`](@ref)).
+  - [`ProjectionMethod`](@ref): `true` when the generating Hamiltonian of `flow` appears in
+    `method.invariants`.
+
+`isenergypreserving` is public and not exported.
+"""
+isenergypreserving(::IntegratorMethod, ::AbstractFlow) = false
+
+function isenergypreserving(
+        ::Union{AverageVectorField, AverageVectorField3, AverageVectorField4},
+        ::HamiltonianFlow{<:Any, <:Any, <:ConstantBracket})
+    true
+end
+
+isenergypreserving(::DiscreteGradient, ::HamiltonianFlow) = true
+
+function isenergypreserving(::ImplicitMidpoint,
+        ::HamiltonianFlow{<:Any, <:Any, <:DiscreteBracket, <:QuadraticHamiltonian})
+    true
+end
+
+function isenergypreserving(m::ProjectionMethod, f::HamiltonianFlow)
+    any(I -> I == f.hamiltonian, m.invariants)
+end
 
 @doc raw"""
     default_f_abstol(T, ndofs, û₀ = nothing)
@@ -488,6 +574,57 @@ function residual_jacobian!(j, ::AverageVectorField, f::AbstractFlow, un, y, Δt
     end
     @inbounds for i in axes(j, 1)
         j[i, i] += 1
+    end
+    return j
+end
+
+function _avf_average_field(f::AbstractFlow, un, y)
+    T = float(promote_type(eltype(un), eltype(y)))
+    f̄ = zeros(T, length(un))
+    half = inv(T(2))
+    for τ in AVF_NODES
+        τT = convert(T, τ)
+        f̄ .+= half .* vectorfield(f, un .+ τT .* (y .- un))
+    end
+    return f̄
+end
+
+function residual!(r, m::_CorrectedAVF, f::AbstractFlow, un, y, Δt)
+    T = eltype(r)
+    α = -inv(T(12))
+    θ = convert(T, _avf_point(m))
+    f̄ = _avf_average_field(f, un, y)
+    x̂ = iszero(θ) ? un : un .+ θ .* (y .- un)
+    Jx = jacobian(f, x̂)
+    corr = Jx * (Jx * f̄)
+    r .= y .- un .- Δt .* f̄ .- (α * Δt^3) .* corr
+    return r
+end
+
+function residual_jacobian!(j, m::_CorrectedAVF, f::AbstractFlow, un, y, Δt)
+    T = eltype(j)
+    α = -inv(T(12))
+    θ = convert(T, _avf_point(m))
+    fill!(j, zero(T))
+    half = inv(T(2))
+    for τ in AVF_NODES
+        τT = convert(T, τ)
+        j .+= (τT * half) .* jacobian(f, un .+ τT .* (y .- un))
+    end
+    x̂ = iszero(θ) ? un : un .+ θ .* (y .- un)
+    Jx = jacobian(f, x̂)
+    Jx2_Dfy = Jx * (Jx * j)
+    if iszero(θ)
+        j .= -Δt .* j .- (α * Δt^3) .* Jx2_Dfy
+    else
+        f̄ = _avf_average_field(f, un, y)
+        v1 = Jx * f̄
+        D2_v1 = jacobian_directional(f, x̂, v1)
+        D2_f̄ = jacobian_directional(f, x̂, f̄)
+        j .= -Δt .* j .- (α * Δt^3) .* (θ .* (D2_v1 .+ Jx * D2_f̄) .+ Jx2_Dfy)
+    end
+    @inbounds for i in axes(j, 1)
+        j[i, i] += one(T)
     end
     return j
 end
@@ -785,6 +922,28 @@ function residual_jacobian_initial(::AverageVectorField, f::AbstractFlow, un, y,
         J .-= (Δt * (1 - τ) / 2) .* jacobian(f, un .+ τ .* (y .- un))
     end
     J - I
+end
+
+function residual_jacobian_initial(m::_CorrectedAVF, f::AbstractFlow, un, y, Δt)
+    T = float(promote_type(eltype(un), eltype(y), typeof(Δt)))
+    α = -inv(T(12))
+    θ = convert(T, _avf_point(m))
+    N = length(un)
+    Dfu = zeros(T, N, N)
+    half = inv(T(2))
+    for τ in AVF_NODES
+        τT = convert(T, τ)
+        Dfu .+= ((one(T) - τT) * half) .* jacobian(f, un .+ τT .* (y .- un))
+    end
+    x̂ = iszero(θ) ? un : un .+ θ .* (y .- un)
+    Jx = jacobian(f, x̂)
+    f̄ = _avf_average_field(f, un, y)
+    v1 = Jx * f̄
+    D2_v1 = jacobian_directional(f, x̂, v1)
+    D2_f̄ = jacobian_directional(f, x̂, f̄)
+    w = one(T) - θ
+    J = -Δt .* Dfu .- (α * Δt^3) .* (w .* (D2_v1 .+ Jx * D2_f̄) .+ Jx * (Jx * Dfu))
+    return J - I
 end
 
 function residual_jacobian_initial(m::DiscreteGradient, f::HamiltonianFlow, un, y, Δt)

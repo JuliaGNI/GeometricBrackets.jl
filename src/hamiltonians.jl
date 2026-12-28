@@ -39,6 +39,40 @@ The Hessian ``\\partial^2 H / \\partial \\hat{u}_i \\partial \\hat{u}_j``, symme
 """
 function hessian end
 
+@doc raw"""
+    hessian_directional(H, space, û, v)
+
+The directional derivative of the Hessian applied to `v`,
+
+```math
+\left( \mathrm{hessian\_directional}(H, s, \hat{u}, v) \right)_{jm}
+  = \sum_k \frac{\partial^3 H}{\partial \hat{u}_j \partial \hat{u}_k \partial \hat{u}_m} v_k .
+```
+
+Built-in Hamiltonians provide this in closed form, which keeps the step Jacobian and
+[`tangent_map`](@ref) of [`AverageVectorField3`](@ref) and [`AverageVectorField4`](@ref)
+analytic to round-off. The fallback for an arbitrary `DiscreteHamiltonian` differentiates
+`hessian(H, space, û) * v` by central finite differences.
+"""
+function hessian_directional(
+        H::DiscreteHamiltonian, s::DiscreteSpace, û::AbstractVector, v::AbstractVector)
+    T = float(promote_type(eltype(û), eltype(v)))
+    N = length(û)
+    D = Matrix{T}(undef, N, N)
+    x = Vector{T}(undef, N)
+    step_scale = cbrt(eps(real(T)))
+    @inbounds for m in 1:N
+        h = step_scale * max(one(real(T)), abs(û[m]))
+        x .= û
+        x[m] += h
+        hp = hessian(H, s, x) * v
+        x[m] = û[m] - h
+        hm = hessian(H, s, x) * v
+        D[:, m] .= (hp .- hm) ./ (2 * h)
+    end
+    return (D + D') / 2
+end
+
 """
     gradient!(g, H, space, û)
 
@@ -78,6 +112,10 @@ function hamiltonian(H::QuadraticHamiltonian, s::DiscreteSpace, û::AbstractVect
 end
 gradient(H::QuadraticHamiltonian, s::DiscreteSpace, û::AbstractVector) = H.A * û
 hessian(H::QuadraticHamiltonian, s::DiscreteSpace, û::AbstractVector) = H.A
+function hessian_directional(
+        ::QuadraticHamiltonian, s::DiscreteSpace, û::AbstractVector, v::AbstractVector)
+    zeros(float(promote_type(eltype(û), eltype(v))), length(û), length(û))
+end
 
 @doc raw"""
     MassCasimir(space)
@@ -110,6 +148,10 @@ hamiltonian(H::MassCasimir, s::DiscreteSpace, û::AbstractVector) = dot(H.g, û)
 gradient(H::MassCasimir, s::DiscreteSpace, û::AbstractVector) = H.g
 function hessian(H::MassCasimir{T}, s::DiscreteSpace, û::AbstractVector) where {T}
     zeros(T, length(û), length(û))
+end
+function hessian_directional(
+        ::MassCasimir, s::DiscreteSpace, û::AbstractVector, v::AbstractVector)
+    zeros(float(promote_type(eltype(û), eltype(v))), length(û), length(û))
 end
 
 @doc raw"""

@@ -168,6 +168,16 @@ function hessian(H::CamassaHolmHamiltonian1, s::DiscreteSpace, m̂::AbstractVect
     (B = H.helmholtz.M * (H.helmholtz.Afact \ H.helmholtz.M); (B + B') / 2)
 end
 
+function hessian_directional(
+        ::CamassaHolmHamiltonian1, s::DiscreteSpace, m̂::AbstractVector, v::AbstractVector)
+    zeros(float(promote_type(eltype(m̂), eltype(v))), length(m̂), length(m̂))
+end
+
+function isenergypreserving(::ImplicitMidpoint,
+        ::HamiltonianFlow{<:Any, <:Any, <:DiscreteBracket, <:CamassaHolmHamiltonian1})
+    true
+end
+
 @doc raw"""
     CamassaHolmHamiltonian2(space)
 
@@ -226,6 +236,19 @@ function hessian(H::CamassaHolmHamiltonian2, s::DiscreteSpace, m̂::AbstractVect
     Hu = 3 .* weighted_matrix(s, uh, 0, 0) .+
          weighted_matrix(s, ux, 0, 1) .+ weighted_matrix(s, ux, 1, 0) .+
          weighted_matrix(s, uh, 1, 1)
+    Hu = (Hu + Hu') / 2
+    B = H.helmholtz.M * (H.helmholtz.Afact \ Hu) * (H.helmholtz.Afact \ H.helmholtz.M)
+    (B + B') / 2
+end
+
+function hessian_directional(
+        H::CamassaHolmHamiltonian2, s::DiscreteSpace, m̂::AbstractVector, v::AbstractVector)
+    vu = velocity(H.helmholtz, v)
+    vh = field(s, vu, 0)
+    vx = field(s, vu, 1)
+    Hu = 3 .* weighted_matrix(s, vh, 0, 0) .+
+         weighted_matrix(s, vx, 0, 1) .+ weighted_matrix(s, vx, 1, 0) .+
+         weighted_matrix(s, vh, 1, 1)
     Hu = (Hu + Hu') / 2
     B = H.helmholtz.M * (H.helmholtz.Afact \ Hu) * (H.helmholtz.Afact \ H.helmholtz.M)
     (B + B') / 2
