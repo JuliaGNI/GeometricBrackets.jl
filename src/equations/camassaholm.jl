@@ -173,6 +173,11 @@ function hessian_directional(
     zeros(float(promote_type(eltype(m̂), eltype(v))), length(m̂), length(m̂))
 end
 
+_avf_quadrature_exact(::CamassaHolmHamiltonian1) = true
+function _same_hamiltonian(a::CamassaHolmHamiltonian1, b::CamassaHolmHamiltonian1)
+    a.helmholtz.A == b.helmholtz.A && a.helmholtz.M == b.helmholtz.M
+end
+
 function isenergypreserving(::ImplicitMidpoint,
         ::HamiltonianFlow{<:Any, <:Any, <:DiscreteBracket, <:CamassaHolmHamiltonian1})
     true
@@ -244,6 +249,11 @@ end
 function hessian_directional(
         H::CamassaHolmHamiltonian2, s::DiscreteSpace, m̂::AbstractVector, v::AbstractVector)
     hessian(H, s, v)
+end
+
+_avf_quadrature_exact(::CamassaHolmHamiltonian2) = true
+function _same_hamiltonian(a::CamassaHolmHamiltonian2, b::CamassaHolmHamiltonian2)
+    a.helmholtz.A == b.helmholtz.A && a.helmholtz.M == b.helmholtz.M
 end
 
 @doc raw"""

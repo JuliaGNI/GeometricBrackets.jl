@@ -125,6 +125,7 @@ function hessian_directional(
     H = -6 .* weighted_matrix(s, field(s, v, 0), 0, 0)
     (H + H') / 2
 end
+_avf_quadrature_exact(::KdVHamiltonian1) = true
 
 @doc raw"""
     KdVHamiltonian2(space)
@@ -164,6 +165,7 @@ at finite ``N``, the second only to the order of the discretisation.
 struct KdVHamiltonian3{T} <: DiscreteHamiltonian{T} end
 
 KdVHamiltonian3() = KdVHamiltonian3{Float64}()
+_avf_quadrature_exact(::KdVHamiltonian3) = true
 
 function hamiltonian(::KdVHamiltonian3, s::DiscreteSpace, û::AbstractVector)
     w = quadrature_weights(s)
@@ -502,6 +504,7 @@ function hessian_directional(
     D = -2 .* (BLw .+ L' * Bw .+ Bw * L)
     (D + D') / 2
 end
+_avf_quadrature_exact(::MiuraHamiltonian) = true
 
 @doc raw"""
     MiuraSystem(space; v̂ = nothing)

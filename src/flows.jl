@@ -181,28 +181,18 @@ applied to a fixed vector `v`, returning an `N × N` matrix with entry
 ``\sum_k (\partial J_{ik} / \partial \hat{u}_m) v_k``.
 
 For a [`HamiltonianFlow`](@ref) with a [`ConstantBracket`](@ref) or [`AffineBracket`](@ref),
-this is assembled analytically from [`hessian_directional`](@ref) and
-[`bracket_directional`](@ref) without forming any ``O(N^3)`` tensor, so the step Jacobian
-and [`tangent_map`](@ref) of [`AverageVectorField3`](@ref) and [`AverageVectorField4`](@ref)
-remain exact to round-off. For any other [`AbstractFlow`](@ref), the fallback differentiates
-`jacobian(flow, û) * v` by central finite differences.
+this is assembled from [`hessian_directional`](@ref) and [`bracket_directional`](@ref)
+without forming any ``O(N^3)`` tensor. When the Hamiltonian also provides an analytic
+[`hessian_directional`](@ref) (as every built-in Hamiltonian with a [`hessian`](@ref) method
+does), the step Jacobian and [`tangent_map`](@ref) of [`AverageVectorField3`](@ref) and
+[`AverageVectorField4`](@ref) remain exact to round-off; custom Hamiltonians without one
+fall back to finite differences inside [`hessian_directional`](@ref). For any other
+[`AbstractFlow`](@ref), the fallback differentiates `jacobian(flow, û) * v` by finite
+differences (central where the domain permits, shrinking the step or switching to a
+one-sided stencil near a domain boundary).
 """
 function jacobian_directional(f::AbstractFlow, û::AbstractVector, v::AbstractVector)
-    T = float(promote_type(eltype(û), eltype(v)))
-    N = length(û)
-    D = Matrix{T}(undef, N, N)
-    x = Vector{T}(undef, N)
-    step_scale = cbrt(eps(real(T)))
-    @inbounds for m in 1:N
-        h = step_scale * max(one(real(T)), abs(û[m]))
-        x .= û
-        x[m] += h
-        jp = jacobian(f, x) * v
-        x[m] = û[m] - h
-        jm = jacobian(f, x) * v
-        D[:, m] .= (jp .- jm) ./ (2 * h)
-    end
-    return D
+    _fd_directional(x -> jacobian(f, x), û, v)
 end
 
 function jacobian_directional(

@@ -136,7 +136,7 @@ export IntegratorMethod, ExplicitEuler, RungeKutta4, ImplicitMidpoint,
        ProjectionMethod
 export Integrator, integrate_step!, tangent_map, default_f_abstol
 public laststep, isenergypreserving
-public bracket_directional, GaugedCasimir
+public bracket_directional, hessian_directional, jacobian_directional, GaugedCasimir
 
 include("integrators.jl")
 include("mixed.jl")
