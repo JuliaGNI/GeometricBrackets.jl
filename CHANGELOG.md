@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] — 2026-12-28
+
+### Added
+
+- Add third- and fourth-order energy-preserving average vector field methods `AverageVectorField3` ($\hat{x} = \hat{u}^n$) and `AverageVectorField4` ($\hat{x} = (\hat{u}^n + \hat{u}^{n+1})/2$) from Quispel and McLaren (2008), evaluating the two-point Gauß–Legendre nodes in state precision (for `AverageVectorField` as well), with analytic step Jacobians and `tangent_map` support via the public (non-exported) directional derivatives `GeometricBrackets.jacobian_directional` and `GeometricBrackets.hessian_directional` (whose generic finite-difference fallback adapts the step or uses a one-sided stencil near domain boundaries).
+- Add the public (non-exported) predicate `GeometricBrackets.isenergypreserving(method, flow)` to report whether a method conserves the generating Hamiltonian by structure, checking bracket antisymmetry (including `ConstantBracket` matrices), requiring exact two-point Gauß–Legendre quadrature (built-in polynomial Hamiltonians of degree at most four) for AVF methods, and matching `ProjectionMethod` invariants structurally.
+- Add verification script `scripts/verify_kdv_avf4.jl` measuring convergence orders, constant-bracket energy conservation, expected drift on the state-dependent second KdV bracket, and Poisson-map residuals.
+
 ## [0.5.1] — 2026-12-28
 
 ### Added
