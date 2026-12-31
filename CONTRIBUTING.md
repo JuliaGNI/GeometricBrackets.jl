@@ -39,11 +39,14 @@ file that also has unstaged changes, because the stages read files on disk. It r
   place with Julia's `Unicode` standard library:
   `julia --startup-file=no -e 'using Unicode; for f in ARGS; write(f, Unicode.normalize(read(f, String), :NFC)); end' -- <files>`.
 - **ast-grep** (stage 2.7), on staged `.jl` files, when `ast-grep` is on `PATH` and a trusted
-  `sgconfig.yml` lies in a parent directory strictly above the checkout (or in
-  `RESEARCH_HARNESS_AST_GREP_CONFIG` outside the checkout; configurations inside the checkout are
-  refused; 60 s limit): **blocks** on `error`-severity hits on lines added by the commit, and is
-  **advisory** on existing lines and on `warning` or `hint` hits. Skipped when `ast-grep` or a
-  trusted configuration is absent.
+  configuration is available (60 s limit): **blocks** on `error`-severity hits on lines added by
+  the commit, and is **advisory** on existing lines and on `warning` or `hint` hits. When
+  `RESEARCH_HARNESS_AST_GREP_CONFIG` is set and nonempty, it takes precedence with no fallback to
+  parent directories and must be an absolute path to a file resolving outside the checkout;
+  otherwise, the hook uses the nearest `sgconfig.yml` in a parent directory strictly above the
+  checkout (ignoring the checkout root itself and requiring the resolved path to lie outside the
+  checkout). Skipped when `ast-grep` is absent, no parent `sgconfig.yml` exists, or the selected
+  configuration is invalid or resolves inside the checkout.
 - **Package load** (stage 3), when a `.jl` file is staged or deleted (600 s limit): **blocks** when
   `using GeometricBrackets` fails in a fresh Julia process (such as on a syntax error or broken `include`).
 
